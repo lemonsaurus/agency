@@ -247,10 +247,12 @@ func (c *Client) keepView(ctx context.Context, view, windowID, viewer string) {
 	}
 }
 
-// SplitWindow creates a new pane by splitting, running the given command.
-// If dir is non-empty, the pane starts in that directory.
+// SplitWindow creates a new pane in the session's current window, running
+// the given command. If dir is non-empty, the pane starts in that directory.
+// The trailing colon makes tmux read a session: a bare name is a target-pane
+// that resolves through window names, even another session's.
 func (c *Client) SplitWindow(ctx context.Context, command, dir string) (string, error) {
-	return c.splitWithRetile(ctx, c.SessionName, command, dir)
+	return c.splitWithRetile(ctx, c.SessionName+":", command, dir)
 }
 
 func (c *Client) SplitWindowInWindow(ctx context.Context, windowName, command, dir string) (string, error) {
@@ -644,6 +646,31 @@ func (c *Client) windowTarget(windowName string) string {
 	return c.SessionName + ":" + windowName
 }
 
+// Placement is one session's listing of a pane: its window, and whether the
+// pane is a sky viewer.
+type Placement struct {
+	PaneID   string
+	WindowID string
+	Session  string
+	Viewer   bool
+}
+
+// Placements lists every pane once per session showing its window.
+func (c *Client) Placements(ctx context.Context) ([]Placement, error) {
+	out, err := c.Cmd.Run(ctx, "list-panes", "-a", "-F", "#{pane_id}\t#{window_id}\t#{session_name}\t#{@agency_cloud}")
+	if err != nil {
+		return nil, err
+	}
+	var placements []Placement
+	for _, line := range strings.Split(out, "\n") {
+		parts := strings.Split(line, "\t")
+		if len(parts) == 4 {
+			placements = append(placements, Placement{PaneID: parts[0], WindowID: parts[1], Session: parts[2], Viewer: parts[3] != ""})
+		}
+	}
+	return placements, nil
+}
+
 // PanePIDs lists every pane's ID and process ID in ListPanes order, leaving
 // out parked viewers like ListPanes does. Three formats instead of eighteen
 // keep requester lookups cheap for a busy tmux server.
@@ -783,7 +810,7 @@ func (c *Client) CapturePaneContent(ctx context.Context, paneID string, lines in
 // SetPaneBorderFormat sets the pane border format for all panes in the session.
 func (c *Client) SetPaneBorderFormat(ctx context.Context, format string) error {
 	_, err := c.Cmd.Run(ctx,
-		"set-option", "-t", c.SessionName, "pane-border-format", format,
+		"set-option", "-t", c.SessionName+":", "pane-border-format", format,
 	)
 	return err
 }
@@ -799,7 +826,7 @@ func (c *Client) SetEnv(ctx context.Context, key, value string) error {
 // DisplayPopup opens a tmux popup running the given command.
 func (c *Client) DisplayPopup(ctx context.Context, width, height int, command string) error {
 	_, err := c.Cmd.Run(ctx,
-		"display-popup", "-t", c.SessionName,
+		"display-popup", "-t", c.SessionName+":",
 		"-w", strconv.Itoa(width), "-h", strconv.Itoa(height),
 		"-E", command,
 	)

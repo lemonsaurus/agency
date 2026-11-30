@@ -295,3 +295,84 @@ func TestCloudEnterTakesOverOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("request = %q", got)
 	}
 }
+
+func TestSpawnWithoutWindowSplitsTheRequesterWindow(t *testing.T) {
+	mock := &testMock{}
+	mgr := newTestManager(mock)
+	if _, err := mgr.SpawnCommand(context.Background(), testController, control.RoleManager, "pi", "/tmp", "Task"); err != nil {
+		t.Fatal(err)
+	}
+	if call := mock.findCall("split-window"); call[2] != "%0" {
+		t.Fatalf("split = %v", call)
+	}
+}
+
+func TestSpawnBesideASkyRequesterSplitsTheLocalSession(t *testing.T) {
+	mock := &testMock{placementOutput: "%0\t@9\tremote-agency\t\n%7\t@9\tremote-agency\t@3\n%1\t@1\ttest\t"}
+	mgr := newTestManager(mock)
+	if _, err := mgr.SpawnCommand(context.Background(), testController, control.RoleManager, "pi", "/tmp", "Task"); err != nil {
+		t.Fatal(err)
+	}
+	if call := mock.findCall("split-window"); call[2] != "test:" {
+		t.Fatalf("split = %v", call)
+	}
+}
+
+func TestSpawnRollsBackAPaneOutsideTheLocalWorld(t *testing.T) {
+	for name, placements := range map[string]string{
+		"sky session":   "%0\t@1\ttest\t\n%1\t@9\tremote-agency\t",
+		"viewer window": "%0\t@1\ttest\t\n%1\t@1\ttest\t\n%7\t@1\ttest\t@3",
+		"other session": "%0\t@1\ttest\t\n%1\t@4\telsewhere\t",
+		"unlisted":      "%0\t@1\ttest\t",
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock := &testMock{placementOutput: placements}
+			mgr := newTestManager(mock)
+			if _, err := mgr.SpawnCommand(context.Background(), testController, control.RoleManager, "pi", "/tmp", "Task"); err == nil {
+				t.Fatal("kept a pane outside the local world")
+			}
+			if call := mock.findCall("kill-pane"); strings.Join(call, " ") != "kill-pane -t %1" || mgr.PaneCount() != 0 {
+				t.Fatalf("kill = %v, panes = %d", call, mgr.PaneCount())
+			}
+			for _, call := range mock.findCalls("set-option") {
+				if call[4] == "@agency_task_label" {
+					t.Fatalf("labelled the rolled-back pane: %v", call)
+				}
+			}
+		})
+	}
+}
+
+func TestSpawnRefusesASkyWindowName(t *testing.T) {
+	mock := &testMock{skyWindowOutput: "@9\t1\tagency"}
+	mgr := newTestManager(mock)
+	mgr.cfg.Cloud.Host = "cloud"
+	if _, err := mgr.SpawnCommandWindow(context.Background(), testController, control.RoleManager, "agency", "pi", "/tmp", "Task"); err == nil {
+		t.Fatal("spawned into a sky window name")
+	}
+	if mock.findCall("new-window") != nil || mock.findCall("split-window") != nil {
+		t.Fatalf("calls = %v", mock.calls)
+	}
+}
+
+func TestMoveKeepsPanesOutOfTheSky(t *testing.T) {
+	ctx := context.Background()
+	mock := &testMock{skyWindowOutput: "@9\t1\tagency", placementOutput: "%1\t@1\ttest\t\n%7\t@9\tremote-agency\t@3"}
+	mgr := newTestManager(mock)
+	mgr.cfg.Cloud.Host = "cloud"
+	if err := mgr.MovePane(ctx, "%1", "agency"); err == nil {
+		t.Fatal("moved a pane into a sky window name")
+	}
+	if err := mgr.MovePane(ctx, "%7", "work"); err == nil {
+		t.Fatal("moved a sky viewer into a local window")
+	}
+	if mock.findCall("join-pane") != nil || mock.findCall("break-pane") != nil {
+		t.Fatalf("calls = %v", mock.calls)
+	}
+	if err := mgr.MovePane(ctx, "%1", "work"); err != nil {
+		t.Fatal(err)
+	}
+	if call := mock.findCall("break-pane"); strings.Join(call, " ") != "break-pane -d -s %1 -n work -t test:" {
+		t.Fatalf("break = %v", call)
+	}
+}

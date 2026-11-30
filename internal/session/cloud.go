@@ -228,7 +228,7 @@ func (m *Manager) openViewer(ctx context.Context, group, command string) (string
 	if !m.remote.SessionExists(ctx) {
 		paneID, err := m.remote.NewSessionWindow(ctx, group, command)
 		if err == nil {
-			_, err = m.tmux.Cmd.Run(ctx, "set-option", "-t", m.remote.SessionName, "detach-on-destroy", "off")
+			_, err = m.tmux.Cmd.Run(ctx, "set-option", "-t", m.remote.SessionName+":", "detach-on-destroy", "off")
 		}
 		return paneID, err
 	}

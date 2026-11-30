@@ -133,12 +133,38 @@ func TestSplitWindow(t *testing.T) {
 	if paneID != "%5" {
 		t.Errorf("expected pane ID '%%5', got %q", paneID)
 	}
-	// Should not contain -c when dir is empty.
-	call := mock.Calls[0]
-	for _, arg := range call {
-		if arg == "-c" {
-			t.Error("unexpected -c flag when dir is empty")
+	// A bare "test" would resolve through window names, other sessions' too.
+	if got := strings.Join(mock.Calls[0], " "); got != "split-window -t test: -P -F #{pane_id} claude" {
+		t.Errorf("unexpected call: %s", got)
+	}
+}
+
+func TestSessionWideTargetsNameTheSession(t *testing.T) {
+	mock := NewMockCommander()
+	c := &Client{Cmd: mock, SessionName: "test"}
+	_ = c.SetPaneBorderFormat(context.Background(), "#{pane_title}")
+	_ = c.DisplayPopup(context.Background(), 80, 20, "agency palette")
+	for i, want := range []string{
+		"set-option -t test: pane-border-format #{pane_title}",
+		"display-popup -t test: -w 80 -h 20 -E agency palette",
+	} {
+		if got := strings.Join(mock.Calls[i], " "); got != want {
+			t.Errorf("call %d = %q, want %q", i, got, want)
 		}
+	}
+}
+
+func TestPlacements(t *testing.T) {
+	mock := NewMockCommander()
+	mock.On("%1\t@1\ttest\t\n%7\t@9\tremote-test\t@3\nbroken", nil, "list-panes", "-a", "-F", "#{pane_id}\t#{window_id}\t#{session_name}\t#{@agency_cloud}")
+	c := &Client{Cmd: mock, SessionName: "test"}
+	got, err := c.Placements(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Placement{{PaneID: "%1", WindowID: "@1", Session: "test"}, {PaneID: "%7", WindowID: "@9", Session: "remote-test", Viewer: true}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("placements = %+v", got)
 	}
 }
 

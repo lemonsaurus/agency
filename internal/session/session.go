@@ -202,21 +202,27 @@ func (m *Manager) spawnPane(ctx context.Context, requester control.Requester, ro
 		}
 		if exists {
 			paneID, err = m.tmux.SplitWindowInWindow(ctx, windowName, spawnCommand, dir)
-		} else {
+		} else if err = m.refuseSkyName(ctx, windowName); err == nil {
 			paneID, err = m.tmux.NewWindow(ctx, windowName, spawnCommand, dir)
 		}
 	} else if requester.Human && role == control.RoleController {
 		paneID, windowName, err = m.tmux.SplitWindowInFirstWindow(ctx, spawnCommand, dir)
 	} else {
-		paneID, err = m.tmux.SplitWindow(ctx, spawnCommand, dir)
+		paneID, err = m.splitBeside(ctx, requester.PaneID, spawnCommand, dir)
 	}
 	if err != nil {
 		return "", fmt.Errorf("spawning pane: %w", err)
 	}
-	if err := m.tmux.SetPaneOption(ctx, paneID, "@agency_task_label", label); err != nil {
+	rollback := func(err error) (string, error) {
 		_ = m.tmux.KillPane(ctx, paneID)
 		m.Deaths.Record(deaths.Event{Kind: deaths.KindKilled, Pane: paneID, Label: label, Role: string(role), Dir: dir, Command: command, Note: "spawn rolled back"})
-		return "", fmt.Errorf("storing task label: %w", err)
+		return "", err
+	}
+	if err := m.confineLocal(ctx, paneID); err != nil {
+		return rollback(err)
+	}
+	if err := m.tmux.SetPaneOption(ctx, paneID, "@agency_task_label", label); err != nil {
+		return rollback(fmt.Errorf("storing task label: %w", err))
 	}
 	if group != "" {
 		_ = m.tmux.SetPaneOption(ctx, paneID, "@agency_group", group)
@@ -529,14 +535,20 @@ func (m *Manager) ReplacePane(ctx context.Context, requester control.Requester, 
 		replacementDir = dir
 	}
 	spawnCommand := roleCommand(replacementCommand, old.Role, old.ParentID, rootID)
-	paneID, err := m.tmux.SplitWindowAt(ctx, old.PaneID, spawnCommand, replacementDir)
+	paneID, err := m.splitBeside(ctx, old.PaneID, spawnCommand, replacementDir)
 	if err != nil {
 		return "", fmt.Errorf("spawning replacement: %w", err)
 	}
-	if err := m.tmux.SetPaneOption(ctx, paneID, "@agency_task_label", old.TaskLabel); err != nil {
+	rollback := func(err error) (string, error) {
 		_ = m.tmux.KillPane(ctx, paneID)
 		m.Deaths.Record(deaths.Event{Kind: deaths.KindKilled, Pane: paneID, Label: old.TaskLabel, Role: string(old.Role), Dir: replacementDir, Note: "handoff successor rolled back"})
-		return "", fmt.Errorf("storing replacement task label: %w", err)
+		return "", err
+	}
+	if err := m.confineLocal(ctx, paneID); err != nil {
+		return rollback(err)
+	}
+	if err := m.tmux.SetPaneOption(ctx, paneID, "@agency_task_label", old.TaskLabel); err != nil {
+		return rollback(fmt.Errorf("storing replacement task label: %w", err))
 	}
 	if paneInfo.Group != "" {
 		_ = m.tmux.SetPaneOption(ctx, paneID, "@agency_group", paneInfo.Group)
@@ -802,11 +814,76 @@ func (m *Manager) MovePane(ctx context.Context, paneID, windowName string) error
 		_, _ = m.boxOrder(ctx, nil)
 		return nil
 	}
+	placements, err := m.tmux.Placements(ctx)
+	if err != nil {
+		return err
+	}
+	for _, placement := range placements {
+		if placement.PaneID == paneID && placement.Viewer {
+			return fmt.Errorf("pane %s is a sky viewer; move its agent in the sky", paneID)
+		}
+	}
+	exists, err := m.tmux.WindowExists(ctx, windowName)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		if err := m.refuseSkyName(ctx, windowName); err != nil {
+			return err
+		}
+	}
 	if err := m.tmux.MovePane(ctx, paneID, windowName); err != nil {
 		return err
 	}
 	if tracked, ok := m.panes[paneID]; ok {
 		tracked.WindowName = windowName
+	}
+	return m.confineLocal(ctx, paneID)
+}
+
+// splitBeside splits paneID's window when that is a local window, and
+// otherwise the local session's current window.
+func (m *Manager) splitBeside(ctx context.Context, paneID, command, dir string) (string, error) {
+	if paneID != "" && m.confineLocal(ctx, paneID) == nil {
+		return m.tmux.SplitWindowAt(ctx, paneID, command, dir)
+	}
+	return m.tmux.SplitWindow(ctx, command, dir)
+}
+
+// confineLocal errors unless paneID sits in a window of the local session
+// that holds no sky viewer and is not in the sky session. Local panes never
+// share a window with the sky world.
+func (m *Manager) confineLocal(ctx context.Context, paneID string) error {
+	placements, err := m.tmux.Placements(ctx)
+	if err != nil {
+		return fmt.Errorf("checking where %s sits: %w", paneID, err)
+	}
+	window, local := "", false
+	for _, placement := range placements {
+		if placement.PaneID == paneID {
+			window = placement.WindowID
+			local = local || placement.Session == m.tmux.SessionName
+		}
+	}
+	if !local {
+		return fmt.Errorf("pane %s is outside session %s", paneID, m.tmux.SessionName)
+	}
+	for _, placement := range placements {
+		if placement.WindowID == window && (placement.Viewer || placement.Session == m.remote.SessionName) {
+			return fmt.Errorf("pane %s is in sky window %s", paneID, window)
+		}
+	}
+	return nil
+}
+
+// refuseSkyName errors when name is a sky window, for a name with no local
+// window of its own.
+func (m *Manager) refuseSkyName(ctx context.Context, name string) error {
+	if m.cfg.Cloud.Host == "" {
+		return nil
+	}
+	if sky, _ := m.remote.WindowExists(ctx, name); sky {
+		return fmt.Errorf("window %q is a sky window; local panes cannot join it", name)
 	}
 	return nil
 }

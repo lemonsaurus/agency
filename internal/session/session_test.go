@@ -21,7 +21,32 @@ type testMock struct {
 	listOutput       string
 	windowOutput     string
 	windowInfoOutput string
+	skyWindowOutput  string // empty answers sky lists with windowOutput
+	placementOutput  string // empty puts every pane it knows in test's window @1
 	failTaskLabel    bool
+}
+
+const placementFormat = "#{pane_id}\t#{window_id}\t#{session_name}\t#{@agency_cloud}"
+
+// placements lists the panes this mock created and those in listOutput.
+func (m *testMock) placements() string {
+	if m.placementOutput != "" {
+		return m.placementOutput
+	}
+	ids := map[string]bool{}
+	for i := 0; i <= m.paneIDSeq; i++ {
+		ids[fmt.Sprintf("%%%d", i)] = true
+	}
+	for _, field := range strings.FieldsFunc(m.listOutput, func(r rune) bool { return r == '\t' || r == '\n' }) {
+		if strings.HasPrefix(field, "%") {
+			ids[field] = true
+		}
+	}
+	var rows []string
+	for id := range ids {
+		rows = append(rows, id+"\t@1\ttest\t")
+	}
+	return strings.Join(rows, "\n")
 }
 
 func (m *testMock) Run(_ context.Context, args ...string) (string, error) {
@@ -36,8 +61,14 @@ func (m *testMock) Run(_ context.Context, args ...string) (string, error) {
 		if args[len(args)-1] == "#{pane_pid}\t#{pane_id}\t#{session_name}" {
 			return panePIDs(m.listOutput), nil
 		}
+		if args[len(args)-1] == placementFormat {
+			return m.placements(), nil
+		}
 		return m.listOutput, nil
 	case "list-windows":
+		if m.skyWindowOutput != "" && strings.HasPrefix(args[2], "remote-") {
+			return m.skyWindowOutput, nil
+		}
 		return m.windowOutput, nil
 	case "display-message":
 		for _, a := range args {
