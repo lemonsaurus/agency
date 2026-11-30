@@ -57,8 +57,9 @@ func runHandoffCloud(args []string) {
 		fmt.Fprintln(os.Stderr, "Error: [cloud] host is not configured")
 		os.Exit(1)
 	}
-	dir, ok := resolveDir(args[0])
-	if !ok {
+	dir, err := resolveDir(args[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 	h.dir = dir

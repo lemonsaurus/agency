@@ -418,6 +418,16 @@ func runCloud(args []string) {
 		}
 		return
 	}
+	if args[0] == "spawn" {
+		req, err := parseSpawnArgs(args[1:])
+		if err == nil {
+			err = requireCloudPlacement(req)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+	}
 	os.Args = append([]string{os.Args[0]}, args...)
 	main()
 }
@@ -924,80 +934,20 @@ func runSpawn(args []string) {
 		os.Exit(1)
 	}
 
-	windowName := ""
-	index := 0
-	role := ""
-	label := ""
-	prompt := ""
-	for len(args) > 0 && strings.HasPrefix(args[0], "--") && args[0] != "--cmd" {
-		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "Error: spawn option needs a value")
-			os.Exit(1)
-		}
-		switch args[0] {
-		case "--window":
-			windowName = args[1]
-		case "--index":
-			n, err := strconv.Atoi(args[1])
-			if err != nil || n < 1 {
-				fmt.Fprintln(os.Stderr, "Error: --index must be a window index from 1")
-				os.Exit(1)
-			}
-			index = n
-		case "--label":
-			label = args[1]
-		case "--prompt":
-			prompt = args[1]
-		case "--role":
-			parsed, err := control.ParseRole(args[1])
-			if err != nil || parsed == control.RoleController {
-				fmt.Fprintln(os.Stderr, "Error: role must be manager or worker")
-				os.Exit(1)
-			}
-			role = string(parsed)
-		default:
-			fmt.Fprintf(os.Stderr, "Error: unknown spawn option %s\n", args[0])
-			os.Exit(1)
-		}
-		args = args[2:]
-	}
-	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Error: agent or command is required")
+	req, err := parseSpawnArgs(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	if index > 0 && windowName == "" {
-		fmt.Fprintln(os.Stderr, "Error: --index needs --window")
-		os.Exit(1)
-	}
+	windowName, index := req.window, req.index
 
 	var msgs []string
-	if args[0] == "--cmd" {
-		if prompt != "" {
-			fmt.Fprintln(os.Stderr, "Error: --prompt needs an agent, not --cmd")
-			os.Exit(1)
-		}
-		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "Usage: agency spawn --cmd \"command\" [dir]")
-			os.Exit(1)
-		}
-		command, dir := extractDirArg(args[1:])
-		msgs = []string{spawnCommandMessage(windowName, role, strings.Join(command, " "), dir, label)}
+	if req.command != nil {
+		command, dir := extractDirArg(req.command)
+		msgs = []string{spawnCommandMessage(windowName, req.role, strings.Join(command, " "), dir, req.label)}
 	} else {
-		name := args[0]
-		dirs := args[1:]
-		if len(dirs) == 0 {
-			dirs = []string{currentDir()}
-		}
-		for _, dir := range dirs {
-			abs, ok := resolveDir(dir)
-			if !ok {
-				continue
-			}
-			msgs = append(msgs, spawnAgentMessage(windowName, role, name, abs, label, prompt))
-		}
-		if len(msgs) == 0 {
-			fmt.Fprintln(os.Stderr, "Error: no valid directories to spawn in")
-			os.Exit(1)
+		for _, dir := range req.dirs {
+			msgs = append(msgs, spawnAgentMessage(windowName, req.role, req.agent, dir, req.label, req.prompt))
 		}
 	}
 
@@ -1303,25 +1253,21 @@ func currentDir() string {
 	return dir
 }
 
-// resolveDir resolves a path to an absolute directory path.
-// Returns the absolute path and true, or warns and returns false if the path
-// is not a directory or doesn't exist.
-func resolveDir(path string) (string, bool) {
+// resolveDir resolves a path to an absolute directory path, or says why it
+// is not one.
+func resolveDir(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: skipping %q: %v\n", path, err)
-		return "", false
+		return "", fmt.Errorf("%q: %w", path, err)
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: skipping %q: %v\n", path, err)
-		return "", false
+		return "", fmt.Errorf("%q: %w", path, err)
 	}
 	if !info.IsDir() {
-		fmt.Fprintf(os.Stderr, "Warning: skipping %q: not a directory\n", path)
-		return "", false
+		return "", fmt.Errorf("%q is not a directory", path)
 	}
-	return abs, true
+	return abs, nil
 }
 
 // extractDirArg checks if the last argument in a --cmd invocation is an absolute

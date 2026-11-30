@@ -157,6 +157,10 @@ func (m *Manager) SpawnCommandWindow(ctx context.Context, requester control.Requ
 	return m.spawnPane(ctx, requester, role, windowName, "", command, dir, label, "")
 }
 
+// maxPaneCommand is what fits in one tmux command message (16 KiB) beside the
+// target, name and directory.
+const maxPaneCommand = 15000
+
 func (m *Manager) spawnPane(ctx context.Context, requester control.Requester, role control.Role, windowName, agentType, command, dir, label, prompt string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -184,6 +188,9 @@ func (m *Manager) spawnPane(ctx context.Context, requester control.Requester, ro
 		launch += " '" + strings.ReplaceAll(prompt, "'", `'\''`) + "'"
 	}
 	spawnCommand := roleCommand(launch, role, parentID, rootID)
+	if len(spawnCommand) > maxPaneCommand {
+		return "", fmt.Errorf("prompt is too long: the pane command is %d bytes and tmux carries at most %d", len(spawnCommand), maxPaneCommand)
+	}
 	displayName := m.displayName(agentType, command, dir)
 
 	var paneID string
