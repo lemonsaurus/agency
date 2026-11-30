@@ -259,13 +259,21 @@ func applyScopes(ctx context.Context, tc *tmux.Client) (scopeReport, error) {
 	return pane, nil
 }
 
+// coresFor is the tmux server whose core limit was last lifted.
+var coresFor int
+
 // scopePanes moves the tmux server into its scope and each pane's processes
 // into the pane's own. A process is moved only from where tmux started it,
 // so the scopes of jobs and of tools that made their own stay as they are.
 func scopePanes(ctx context.Context, tc *tmux.Client) scopeReport {
 	var report scopeReport
 	if out, err := tc.Cmd.Run(ctx, "display-message", "-p", "#{pid}"); err == nil {
-		if pid, err := strconv.Atoi(strings.TrimSpace(out)); err == nil && cgroup.Unit(pid) != cgroup.TmuxUnit {
+		pid, err := strconv.Atoi(strings.TrimSpace(out))
+		if err == nil && pid != coresFor {
+			allowCores(pid)
+			coresFor = pid
+		}
+		if err == nil && cgroup.Unit(pid) != cgroup.TmuxUnit {
 			if err := cgroup.Place(ctx, cgroup.TmuxUnit, "app.slice", cgroup.HarnessWeight, []int{pid}); err != nil {
 				report.Failed = append(report.Failed, err.Error())
 			} else {

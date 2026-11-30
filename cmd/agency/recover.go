@@ -159,6 +159,11 @@ func (r *recovery) rebuild(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// -f counts only for the command that starts the server; another client
+	// may have started this one.
+	if err := r.tc.SourceConfig(ctx); err != nil {
+		log.Printf("recovery: loading the tmux conf: %v", err)
+	}
 	r.mgr.Forget()
 	clearSessions(r.socket)
 	if r.setup != nil {

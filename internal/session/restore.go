@@ -29,6 +29,7 @@ func (m *Manager) Forget() {
 			m.poller.Untrack(id)
 		}
 		delete(m.panes, id)
+		m.pids.forget()
 	}
 	m.counters = make(map[string]int)
 }

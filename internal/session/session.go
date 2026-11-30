@@ -70,6 +70,7 @@ type Manager struct {
 	currentLayout  string                  // last applied layout name (for relayout)
 	processLineage func(pid int) map[int]bool
 	origins        origins // where a process outside the panes came from
+	pids           *pidCache
 
 	shownMu   sync.Mutex
 	shownSink func(line string) // sends the host a shown set; nil without a host link
@@ -105,7 +106,7 @@ type Manager struct {
 
 // NewManager creates a session manager.
 func NewManager(tmuxClient *tmux.Client, registry *agents.Registry, cfg *config.Config, poller *status.Poller) *Manager {
-	return &Manager{
+	m := &Manager{
 		tmux:           tmuxClient,
 		remote:         &tmux.Client{Cmd: tmuxClient.Cmd, SessionName: cfg.Session.RemoteName()},
 		registry:       registry,
@@ -117,6 +118,8 @@ func NewManager(tmuxClient *tmux.Client, registry *agents.Registry, cfg *config.
 		processLineage: processLineage,
 		origins:        hostOrigins,
 	}
+	m.pids = &pidCache{list: func(ctx context.Context) ([]tmux.PaneInfo, error) { return m.tmux.PanePIDs(ctx) }}
+	return m
 }
 
 // Live forwards voice requests from the phone to the live manager.
@@ -241,6 +244,7 @@ func (m *Manager) spawnPane(ctx context.Context, requester control.Requester, ro
 		RootID:     rootID,
 	}
 	m.panes[paneID] = tracked
+	m.pids.forget()
 	m.stylePaneControl(ctx, tracked)
 
 	if m.poller != nil {
@@ -432,18 +436,12 @@ func (m *Manager) taskLabel(ctx context.Context, requester control.Requester, pa
 }
 
 func (m *Manager) ResolveRequester(ctx context.Context, pid int) (control.Requester, error) {
-	// Every agency call lands here, so the lookups stay outside the lock.
-	panes, err := m.tmux.PanePIDs(ctx)
+	// Every agency call lands here, so the lookups stay outside the lock and
+	// the pane list comes from the cache.
+	lineage := m.processLineage(pid)
+	panes, paneID, err := m.pids.find(ctx, lineage)
 	if err != nil {
 		return control.Requester{}, err
-	}
-	lineage := m.processLineage(pid)
-	paneID := ""
-	for _, pane := range panes {
-		if lineage[pane.PID] {
-			paneID = pane.ID
-			break
-		}
 	}
 	var serverPID int
 	var serverErr error
@@ -702,6 +700,7 @@ func (m *Manager) KillPane(ctx context.Context, requester control.Requester, pan
 		m.poller.Untrack(paneID)
 	}
 	delete(m.panes, paneID)
+	m.pids.forget()
 	return nil
 }
 
@@ -729,6 +728,7 @@ func (m *Manager) KillWindow(ctx context.Context, requester control.Requester, w
 			m.poller.Untrack(id)
 		}
 		delete(m.panes, id)
+		m.pids.forget()
 	}
 	return nil
 }
@@ -925,6 +925,7 @@ func (m *Manager) PruneDead(ctx context.Context) ([]string, error) {
 			m.poller.Untrack(id)
 		}
 		delete(m.panes, id)
+		m.pids.forget()
 		removed = append(removed, id)
 	}
 	return removed, nil

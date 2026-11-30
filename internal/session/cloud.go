@@ -199,6 +199,7 @@ func (m *Manager) dropViewer(ctx context.Context, paneID string) {
 		m.poller.Untrack(paneID)
 	}
 	delete(m.panes, paneID)
+	m.pids.forget()
 }
 
 // placeViewer moves a viewer into the remote world's window for group.
@@ -287,6 +288,7 @@ func (m *Manager) killGroup(ctx context.Context, requester control.Requester, na
 			m.poller.Untrack(pane.ID)
 		}
 		delete(m.panes, pane.ID)
+		m.pids.forget()
 		killed[pane.ID] = true
 	}
 	if len(killed) == 0 {

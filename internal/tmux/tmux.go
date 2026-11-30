@@ -171,6 +171,8 @@ func (c *Client) Attach(ctx context.Context) error {
 // device reports what is on screen. Without a key the client always streams.
 // A keyed viewer attaches only while its device holds the lease, and its
 // view session comes back if anything removes it while the client stays.
+// Its sessions are made with -N: a viewer that outlives a dead server must
+// not start the next one, which would lack the daemon's conf.
 func (c *Client) AttachWindow(ctx context.Context, windowID, viewer string) error {
 	device, keyed := viewerDevice(viewer)
 	if keyed {
@@ -182,7 +184,7 @@ func (c *Client) AttachWindow(ctx context.Context, windowID, viewer string) erro
 	id := os.Getpid()
 	view := fmt.Sprintf("%s%d", ViewPrefix, id)
 	park := fmt.Sprintf("%s%d", ParkPrefix, id)
-	if _, err := c.Cmd.Run(ctx, "new-session", "-d", "-t", c.SessionName, "-s", view); err != nil {
+	if _, err := c.Cmd.Run(ctx, "-N", "new-session", "-d", "-t", c.SessionName, "-s", view); err != nil {
 		return err
 	}
 	defer c.Cmd.Run(ctx, "kill-session", "-t", "="+view)
@@ -236,7 +238,7 @@ func (c *Client) keepView(ctx context.Context, view, windowID, viewer string) {
 		if _, err := c.Cmd.Run(ctx, "has-session", "-t", "="+view); err == nil || ctx.Err() != nil {
 			continue
 		}
-		if _, err := c.Cmd.Run(ctx, "new-session", "-d", "-t", c.SessionName, "-s", view); err != nil {
+		if _, err := c.Cmd.Run(ctx, "-N", "new-session", "-d", "-t", c.SessionName, "-s", view); err != nil {
 			continue
 		}
 		if _, err := c.Cmd.Run(ctx, "select-window", "-t", view+":"+windowID); err == nil {

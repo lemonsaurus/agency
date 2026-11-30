@@ -766,6 +766,10 @@ func startDaemon(cfg *config.Config, cloud bool, controllerPane string) *daemon 
 		if err := tc.NewSession(ctx); err != nil {
 			log.Fatalf("Creating tmux session: %v", err)
 		}
+		// Another client may have started the server, which then skipped -f.
+		if err := tc.SourceConfig(ctx); err != nil {
+			log.Printf("Warning: loading tmux config: %v", err)
+		}
 		if cloud {
 			clearSessions(socketPath(sessionName))
 		}

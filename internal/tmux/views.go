@@ -108,7 +108,7 @@ func (c *Client) CaptureWindow(ctx context.Context, windowID string) string {
 func (c *Client) park(ctx context.Context, name, windowID string) error {
 	command := parkCommand(windowID)
 	if _, err := c.Cmd.Run(ctx, "has-session", "-t", "="+name); err != nil {
-		_, err = c.Cmd.Run(ctx, "new-session", "-d", "-s", name, "-x", "200", "-y", "50", command)
+		_, err = c.Cmd.Run(ctx, "-N", "new-session", "-d", "-s", name, "-x", "200", "-y", "50", command)
 		return err
 	}
 	_, err := c.Cmd.Run(ctx, "respawn-pane", "-k", "-t", "="+name+":", command)
