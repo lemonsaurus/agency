@@ -52,6 +52,9 @@ func admissionHandler(ctx context.Context, cfg *config.Config, cloud bool, tc *t
 	admission := ipc.NewAdmission(ctx, mgr, b, budgetStateDir())
 	return admission, func(srv *ipc.Server) {
 		srv.Budget, srv.Admission = b, admission
+		if cgroup.Active() {
+			srv.PlaceJob = placeJob
+		}
 		b.OnStart = func(s budget.Started) { admission.Started(s, srv.Notify) }
 		admission.RestoreQueue()
 		go b.Run(ctx)
@@ -318,4 +321,17 @@ func memTotal() (uint64, error) {
 		}
 	}
 	return 0, fmt.Errorf("no MemTotal in /proc/meminfo")
+}
+
+// placeJob moves an admitted job's process into its own scope, once.
+func placeJob(ticket string, pid int) {
+	unit := cgroup.JobUnit(ticket)
+	if cgroup.Unit(pid) == unit {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := cgroup.Place(ctx, unit, cgroup.JobSlice, 100, []int{pid}); err != nil {
+		log.Printf("budget: placing job %s: %v", ticket, err)
+	}
 }

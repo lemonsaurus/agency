@@ -14,7 +14,9 @@ import (
 )
 
 // The test binary doubles as agency when AGENCY_TEST_MAIN is set, so tests can run real subcommands.
+// Its daemons take every process outside their panes for Lemon, as the tests run inside a pane.
 func TestMain(m *testing.M) {
+	isLemon = func(int) error { return nil }
 	if os.Getenv("AGENCY_TEST_MAIN") == "1" {
 		main()
 		os.Exit(0)

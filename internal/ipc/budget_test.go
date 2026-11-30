@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -29,5 +30,18 @@ func TestStartedUsesTheBridgeWhenItTakesTheNotice(t *testing.T) {
 		func(string, string) bool { return true })
 	if len(handler.sends) != 0 {
 		t.Errorf("sends %+v, want none", handler.sends)
+	}
+}
+
+// Panes may not create systemd units, so the daemon moves an admitted job's
+// process, the socket peer, into its scope; a waiting job stays put.
+func TestAdmittedJobIsPlacedByTheDaemon(t *testing.T) {
+	s := NewServer("", &mockHandler{})
+	var placed []string
+	s.PlaceJob = func(ticket string, pid int) { placed = append(placed, fmt.Sprintf("%s %d", ticket, pid)) }
+	s.placeJob(budget.Decision{Admitted: false, Ticket: "j-1"}, 4242)
+	s.placeJob(budget.Decision{Admitted: true, Ticket: "j-2"}, 4242)
+	if len(placed) != 1 || placed[0] != "j-2 4242" {
+		t.Fatalf("placed %v", placed)
 	}
 }

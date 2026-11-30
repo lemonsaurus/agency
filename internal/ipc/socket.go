@@ -125,6 +125,9 @@ type Server struct {
 	Admission *Admission
 	// OnChange runs after a request that may have changed the session.
 	OnChange func()
+	// PlaceJob moves an admitted job's process into the job's own cgroup;
+	// panes may not create systemd units themselves.
+	PlaceJob func(ticket string, pid int)
 }
 
 // NewServer creates a socket server at the given path.

@@ -105,7 +105,9 @@ func newTestManager(mock *testMock) *Manager {
 	}
 	reg := agents.NewRegistry(agentMap, []string{"claude", "codex"})
 	cfg := config.DefaultConfig()
-	return NewManager(tc, reg, cfg, nil)
+	m := NewManager(tc, reg, cfg, nil)
+	m.origins = fakeOrigins(nil, nil, nil)
+	return m
 }
 
 var testController = control.Requester{PaneID: "%0", Role: control.RoleController, RootID: "%0"}

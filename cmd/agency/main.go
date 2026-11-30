@@ -284,6 +284,10 @@ func setupLogging(sessionName string) {
 	fmt.Fprintf(os.Stderr, "agency: logging to %s\n", path)
 }
 
+// isLemon replaces the daemon's remote-login check in the test binary, whose
+// tests act for Lemon from inside a pane; nil in agency itself.
+var isLemon func(pid int) error
+
 // daemon is a running Agency backend: tmux session, manager, IPC, poller.
 type daemon struct {
 	ctx    context.Context
@@ -737,7 +741,8 @@ func startDaemon(cfg *config.Config, cloud bool, controllerPane string) *daemon 
 	// Create session manager.
 	mgr := session.NewManager(tc, registry, cfg, poller)
 	mgr.WindowPerPane = cloud
-	mgr.OutsideIsHuman = cloud
+	mgr.RemoteIsHuman = cloud
+	mgr.IsLemon = isLemon
 	if cloud {
 		if mgr.Order, err = order.Open(windowOrderPath()); err != nil {
 			log.Fatalf("Loading window order: %v", err)

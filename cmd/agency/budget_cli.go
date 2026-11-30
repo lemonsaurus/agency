@@ -445,11 +445,6 @@ func runJob(args []string) {
 	signal.Notify(interrupted, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	ticket, ok := waitForBudget(cfg.Session.Name, &request, interrupted)
 	if ok {
-		if cgroup.Active() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = cgroup.Place(ctx, cgroup.JobUnit(ticket), cgroup.JobSlice, 100, []int{os.Getpid()})
-			cancel()
-		}
 		stop := make(chan struct{})
 		go heartbeat(cfg.Session.Name, request, stop)
 		code := runCommand(command, interrupted)

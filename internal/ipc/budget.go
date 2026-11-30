@@ -229,6 +229,7 @@ func (s *Server) budgetDispatch(line string, pid int) (reply string, ok bool, er
 			PID:   request.PID,
 			Cost:  request.Cost,
 		})
+		s.placeJob(d, pid)
 		data, err := json.Marshal(d)
 		return string(data), true, err
 	case "job-done":
@@ -236,4 +237,12 @@ func (s *Server) budgetDispatch(line string, pid int) (reply string, ok bool, er
 		return "ok", true, nil
 	}
 	return "", false, nil
+}
+
+// placeJob has the daemon move an admitted job's process, the socket peer and
+// never the pid the job claims, into the job's scope.
+func (s *Server) placeJob(d budget.Decision, peer int) {
+	if d.Admitted && s.PlaceJob != nil && peer > 0 {
+		s.PlaceJob(d.Ticket, peer)
+	}
 }

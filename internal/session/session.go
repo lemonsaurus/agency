@@ -69,6 +69,7 @@ type Manager struct {
 	colorIndex     int                     // cycles through paneColors
 	currentLayout  string                  // last applied layout name (for relayout)
 	processLineage func(pid int) map[int]bool
+	origins        origins // where a process outside the panes came from
 
 	shownMu   sync.Mutex
 	shownSink func(line string) // sends the host a shown set; nil without a host link
@@ -83,10 +84,13 @@ type Manager struct {
 	WindowPerPane bool
 	// LiveHandler serves the phone's voice requests; nil until the daemon wires it.
 	LiveHandler func(ctx context.Context, payload string) (string, error)
-	// OutsideIsHuman grants human authority to requests from processes that
-	// belong to no pane. On the cloud box every agent lives in a pane and only
-	// Lemon's SSH key reaches the host, so outside means Lemon.
-	OutsideIsHuman bool
+	// RemoteIsHuman grants human authority to requests from a remote SSH
+	// login, which on the cloud box only Lemon's keys open, and to nothing
+	// else outside the panes: not tmux's own jobs, which any pane can start
+	// with run-shell, nor systemd units, cron jobs or a login from the box.
+	RemoteIsHuman bool
+	// IsLemon replaces the remote-login check; nil uses it.
+	IsLemon func(pid int) error
 	// Deaths records kills, handoffs, and vanished panes; nil records nothing.
 	Deaths *deaths.Log
 	// Link is this device's connection to the cloud host; nil without one.
@@ -111,6 +115,7 @@ func NewManager(tmuxClient *tmux.Client, registry *agents.Registry, cfg *config.
 		panes:          make(map[string]*TrackedPane),
 		counters:       make(map[string]int),
 		processLineage: processLineage,
+		origins:        hostOrigins,
 	}
 }
 
@@ -442,7 +447,13 @@ func (m *Manager) ResolveRequester(ctx context.Context, pid int) (control.Reques
 	}
 	var serverPID int
 	var serverErr error
-	if paneID == "" {
+	var outside error
+	if paneID == "" && m.RemoteIsHuman {
+		outside = m.origins.check(pid)
+		if m.IsLemon != nil {
+			outside = m.IsLemon(pid)
+		}
+	} else if paneID == "" {
 		serverPID, serverErr = m.tmux.ServerPID(ctx)
 	}
 
@@ -463,10 +474,13 @@ func (m *Manager) ResolveRequester(ctx context.Context, pid int) (control.Reques
 		}
 		return control.Requester{PaneID: paneID, Role: tracked.Role, RootID: tracked.RootID, PID: pid}, nil
 	}
-	// Keybindings, hooks, and popups run as children of the tmux server
-	// rather than of any pane. They act for the human: controller authority,
-	// whether or not a controller pane is still alive.
-	if m.OutsideIsHuman || serverErr == nil && lineage[serverPID] {
+	if m.RemoteIsHuman && outside != nil {
+		return control.Requester{}, fmt.Errorf("requester process %d is not Lemon: %v", pid, outside)
+	}
+	// On a device, keybindings, hooks, and popups run as children of the tmux
+	// server rather than of any pane. They act for the human: controller
+	// authority, whether or not a controller pane is still alive.
+	if m.RemoteIsHuman || serverErr == nil && lineage[serverPID] && !m.origins.confined(pid) {
 		for _, pane := range panes {
 			tracked := m.panes[pane.ID]
 			if tracked != nil && tracked.Role == control.RoleController {
