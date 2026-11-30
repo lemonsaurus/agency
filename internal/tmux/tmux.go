@@ -133,10 +133,15 @@ func (c *Client) SessionExists(ctx context.Context) bool {
 	return err == nil
 }
 
+// NewSession creates the session and sources the config into its server:
+// -f only applies when this command starts the server, and a viewer's
+// config-less new-session can start it first.
 func (c *Client) NewSession(ctx context.Context) error {
 	args := c.tmuxArgs("new-session", "-d", "-s", c.SessionName, "-n", "control", "-x", "200", "-y", "50")
-	_, err := c.Cmd.Run(ctx, args...)
-	return err
+	if _, err := c.Cmd.Run(ctx, args...); err != nil {
+		return err
+	}
+	return c.SourceConfig(ctx)
 }
 
 func (c *Client) SourceConfig(ctx context.Context) error {

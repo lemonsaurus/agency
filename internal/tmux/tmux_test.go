@@ -104,6 +104,9 @@ func TestNewSessionWithConfig(t *testing.T) {
 	if call[0] != "-f" || call[1] != "/tmp/test.conf" {
 		t.Errorf("expected config args, got %v", call[:2])
 	}
+	if len(mock.Calls) != 2 || strings.Join(mock.Calls[1], " ") != "source-file /tmp/test.conf" {
+		t.Errorf("expected the config sourced into a server another client started, got %v", mock.Calls)
+	}
 }
 
 func TestSourceConfig(t *testing.T) {
