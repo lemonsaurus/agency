@@ -285,6 +285,14 @@ const paneProfile = "agency-pane"
 // apparmorProfiles holds one directory per loaded AppArmor profile.
 var apparmorProfiles = "/sys/kernel/security/apparmor/policy/profiles"
 
+// aaExec is named by path: a pane cannot write the system's bin directories,
+// and the shell that runs the pane command sources files before confining.
+var aaExec = "/usr/bin/aa-exec"
+
+// PaneBin is a directory put first on a confined pane's PATH, whose sudo and
+// su tell the agent to ask Lemon; empty adds nothing.
+var PaneBin string
+
 func roleCommand(command string, role control.Role, parentID, rootID string) string {
 	rootValue := fmt.Sprintf("%q", rootID)
 	if role == control.RoleController {
@@ -297,7 +305,10 @@ func roleCommand(command string, role control.Role, parentID, rootID string) str
 	if !profileLoaded(paneProfile) {
 		return command
 	}
-	return "exec aa-exec -p " + paneProfile + ` -- "$SHELL" -c '` + strings.ReplaceAll(command, "'", `'\''`) + "'"
+	if PaneBin != "" {
+		command = fmt.Sprintf(`PATH=%q:"$PATH" %s`, PaneBin, command)
+	}
+	return "exec " + aaExec + " -p " + paneProfile + ` -- "$SHELL" -c '` + strings.ReplaceAll(command, "'", `'\''`) + "'"
 }
 
 // profileLoaded reports whether AppArmor has the named profile loaded.

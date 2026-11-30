@@ -309,6 +309,14 @@ agency restore --json [--dry-run]    One JSON object per line, for programs (pla
 
 Panes start one at a time, parents first, windows in order: Pi panes resume with `pi --session <file>`, other commands rerun. Each resumed Pi gets a recovery note with its old and new ID and its parent's and children's new IDs, delivered through its bridge once it is up. Every new pane carries its old ID as `@agency_restored`. A restore that stops keeps its progress in `restore-<session>.json` and picks up where it left off; a finished one leaves nothing to redo. The sky window order lives in its own file and survives. Panes in the `control` window and panes without an agency role are not restored.
 
+## Pane confinement on the sky box
+
+Every pane runs under the `agency-pane` AppArmor profile from Cloud Harness (`setup/apparmor/agency-pane`; see its `docs/architecture.md`). A pane cannot gain privilege (`sudo`, `su`, cron and the other setuid paths are refused, as are the capabilities that rewrite policy), cannot start, stop or restart systemd units, and cannot change what the daemon, the tmux server or Lemon's login shells run: `~/.local/bin`, Agency's conf and state, unit files and shell startup files. The daemon names `aa-exec` by path and puts `~/.local/share/agency/pane-bin` first on each pane's PATH, where `sudo`, `su`, `doas`, `pkexec` and `run0` print the command for the agent to send its controller. `make install` in a pane prints the command for Lemon instead of installing:
+
+```
+cd ~/git/lemonsaurus/agency && git log --oneline -5 && make install && systemctl --user restart agency.service
+```
+
 ## Reminders
 
 `agency remind <when> <text>` files a one-off reminder on the sky host, from earth (over the SSH link) or from sky. `<when>` is `+20m` (a Go duration from now) or `YYYY-MM-DDTHH:MM` in Lemon's zone; the zone is the one the phone last reported, since the host runs UTC. With no arguments it prints the time there. Carla's voice `remind` tool writes to the same store.
@@ -558,7 +566,7 @@ Work directly on `main`. Don't create feature branches, worktrees, or pull reque
 
 ```bash
 make build      # compile
-make install    # build + install to ~/.local/bin/
+make install    # build + install to ~/.local/bin/ (Lemon's on the sky box; a pane gets the command to send him)
 make uninstall  # remove all installed binaries
 go test ./...   # run tests
 go vet ./...    # static analysis

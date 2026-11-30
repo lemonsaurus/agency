@@ -696,6 +696,9 @@ func startDaemon(cfg *config.Config, cloud bool, controllerPane string) *daemon 
 	// Generate tmux config.
 	var confPath string
 	if cloud {
+		if session.PaneBin, err = writePaneBin(paneBinDir()); err != nil {
+			log.Printf("Warning: writing the pane shims: %v", err)
+		}
 		confPath, err = tmux.GenerateCloudConfig(agencyBinPath())
 	} else {
 		confPath, err = tmux.GenerateConfig(cfg, agencyBinPath())

@@ -45,6 +45,9 @@ func TestRoleCommandRunsUnderLoadedPaneProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	saved := aaExec
+	aaExec = filepath.Join(bin, "aa-exec")
+	t.Cleanup(func() { aaExec = saved })
 	command := roleCommand(`GREETING="it's" sh -c 'echo "$GREETING $AGENCY_ROLE $AGENCY_PANE_ID $AGENCY_PARENT_ID"'`, control.RoleWorker, "%3", "%1")
 	cmd := exec.Command("sh", "-c", command)
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "SHELL=/bin/sh", "TMUX_PANE=%5", "AGENCY_PANE_ID=%9"}
@@ -62,5 +65,23 @@ func TestRoleCommandSkipsMissingPaneProfile(t *testing.T) {
 	command := roleCommand("pi", control.RoleManager, "%0", "%0")
 	if got, want := command, `AGENCY_ROLE=manager AGENCY_PANE_ID="$TMUX_PANE" AGENCY_PARENT_ID="%0" AGENCY_ROOT_ID="%0" pi`; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A confined pane finds PaneBin first on its PATH.
+func TestRoleCommandPutsPaneBinFirst(t *testing.T) {
+	loadFakeProfile(t, paneProfile)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "aa-exec"), []byte("#!/bin/sh\nshift 3\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	savedExec, savedBin := aaExec, PaneBin
+	aaExec, PaneBin = filepath.Join(bin, "aa-exec"), "/opt/pane bin"
+	t.Cleanup(func() { aaExec, PaneBin = savedExec, savedBin })
+	cmd := exec.Command("sh", "-c", roleCommand(`sh -c 'echo "$PATH"'`, control.RoleWorker, "%3", "%1"))
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "SHELL=/bin/sh", "TMUX_PANE=%5"}
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "/opt/pane bin:/usr/bin:/bin\n" {
+		t.Fatalf("PATH = %q, %v", out, err)
 	}
 }
