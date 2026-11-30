@@ -156,13 +156,13 @@ func (r *recovery) rebuild(ctx context.Context) error {
 		case <-time.After(time.Second):
 		}
 	}
-	if err != nil {
+	// NewSession also sources the conf; a conf that fails to source must not
+	// keep the panes from coming back.
+	if err != nil && !r.tc.SessionExists(ctx) {
 		return err
 	}
-	// -f counts only for the command that starts the server; another client
-	// may have started this one.
-	if err := r.tc.SourceConfig(ctx); err != nil {
-		log.Printf("recovery: loading the tmux conf: %v", err)
+	if err != nil {
+		log.Printf("recovery: %v", err)
 	}
 	r.mgr.Forget()
 	clearSessions(r.socket)

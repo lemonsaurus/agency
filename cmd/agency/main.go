@@ -766,11 +766,9 @@ func startDaemon(cfg *config.Config, cloud bool, controllerPane string) *daemon 
 				log.Printf("Warning: freezing the manifest: %v", err)
 			}
 		}
-		if err := tc.NewSession(ctx); err != nil {
+		if err := tc.NewSession(ctx); err != nil && !tc.SessionExists(ctx) {
 			log.Fatalf("Creating tmux session: %v", err)
-		}
-		// Another client may have started the server, which then skipped -f.
-		if err := tc.SourceConfig(ctx); err != nil {
+		} else if err != nil {
 			log.Printf("Warning: loading tmux config: %v", err)
 		}
 		if cloud {

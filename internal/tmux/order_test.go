@@ -153,3 +153,36 @@ func TestDeviceConfigReportsSkyWindowMoves(t *testing.T) {
 		t.Fatal("a sky move went unreported")
 	}
 }
+
+// After a crash a viewer's config-less command can start the server before
+// the daemon. NewSession still applies the conf before any pane starts, so a
+// pane that asks for extended keys at startup gets them: Shift+Enter reached
+// recovered Pi panes as a bare Enter on 30 Nov when it did not.
+func TestNewSessionConfFirst(t *testing.T) {
+	ctx := context.Background()
+	c := realTmux(t, "cloud")
+	if _, err := c.Cmd.Run(ctx, "-f", "/dev/null", "new-session", "-d", "-s", "squatter", "sleep 600"); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(t.TempDir(), "cloud.conf")
+	if err := os.WriteFile(conf, []byte("set -g extended-keys always\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.ConfigPath = conf
+	if err := c.NewSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pane, err := c.NewWindow(ctx, "pi", `printf '\033[>4;2m'; sleep 600`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := ""
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if mode, _ = c.Cmd.Run(ctx, "display-message", "-p", "-t", pane, "#{pane_key_mode}"); mode != "" && mode != "VT10x" {
+			break
+		}
+	}
+	if mode == "VT10x" || mode == "" {
+		t.Fatalf("pane key mode = %q: the conf was not applied before the pane started", mode)
+	}
+}
