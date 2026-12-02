@@ -156,7 +156,7 @@ func TestTranscript(t *testing.T) {
 			t.Fatalf("accepted %+v: %v", invalid, err)
 		}
 	}
-	if _, err := Transcript(context.Background(), filepath.Join(dir, "missing.sock"), request); err == nil || err.Error() != "bridge unavailable; update Agency and /reload Pi in the target pane" {
+	if _, err := Transcript(context.Background(), filepath.Join(dir, "missing.sock"), request); err == nil || err.Error() != "bridge not listening: the pane's Pi is still starting, or it needs /reload" {
 		t.Fatal(err)
 	}
 }

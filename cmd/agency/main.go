@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -1583,13 +1584,19 @@ func runList(args []string) {
 	}
 }
 
+// bridgeListening dials the pane's bridge: a pane that died uncleanly leaves its socket file, and a
+// new pane can reuse its id once tmux restarts, so the file alone is no sign its Pi is listening.
 func bridgeListening(daemonSocket, paneID string) bool {
 	path, err := ipc.BridgePath(daemonSocket, paneID)
 	if err != nil {
 		return false
 	}
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&os.ModeSocket != 0
+	conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 func listAsJSON(args []string) bool {

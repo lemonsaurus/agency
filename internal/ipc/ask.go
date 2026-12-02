@@ -82,7 +82,7 @@ func (r AskReply) valid() bool {
 func Ask(ctx context.Context, socket string, request AskRequest) (AskReply, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
-		return AskReply{}, fmt.Errorf("bridge unavailable; update Agency and /reload Pi in the target pane")
+		return AskReply{}, fmt.Errorf("bridge not listening: the pane's Pi is still starting, or it needs /reload")
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -200,7 +200,7 @@ func Transcript(ctx context.Context, socket string, request TranscriptRequest) (
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
-		return TranscriptReply{}, fmt.Errorf("bridge unavailable; update Agency and /reload Pi in the target pane")
+		return TranscriptReply{}, fmt.Errorf("bridge not listening: the pane's Pi is still starting, or it needs /reload")
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -253,7 +253,7 @@ func Model(ctx context.Context, socket string, request ModelRequest) (ModelReply
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
-		return ModelReply{}, fmt.Errorf("bridge unavailable; update Agency and /reload Pi in the target pane")
+		return ModelReply{}, fmt.Errorf("bridge not listening: the pane's Pi is still starting, or it needs /reload")
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
