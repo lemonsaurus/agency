@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,6 +53,52 @@ func TestBackendResendsWhatTheEndpointFailedWithoutRerunningTools(t *testing.T) 
 	}
 	if ran != 1 || requests != 5 {
 		t.Fatalf("tool ran %d times over %d requests", ran, requests)
+	}
+}
+
+// 2 Dec call: a delegation failed after 6 s with "the backend produced no answer" and no tool.
+func TestBackendResendsAnEmptyAnswerOnceWithoutRerunningTools(t *testing.T) {
+	var requests int
+	var resent string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		switch requests {
+		case 1:
+			respond(w, `[{"type":"function_call","call_id":"c1","name":"ask_pane","arguments":"{}"}]`)
+		case 2:
+			respond(w, `[{"type":"message","content":[{"type":"output_text","text":"{\"say\":\"\",\"details\":\"\"}"}]}]`)
+		default:
+			body, _ := io.ReadAll(r.Body)
+			resent = string(body)
+			respond(w, `[{"type":"message","content":[{"type":"output_text","text":"{\"say\":\"Sent.\",\"details\":\"\"}"}]}]`)
+		}
+	}))
+	defer server.Close()
+	ran := 0
+	backend := &Backend{Client: server.Client(), URL: server.URL, Auth: testAuth, Model: "m",
+		Tools: func(context.Context, string, string) (any, error) {
+			ran++
+			return map[string]string{"status": "queued"}, nil
+		}}
+	reply, err := backend.AnswerWithin(context.Background(), []map[string]any{seedMessage("user", "send it")}, 2)
+	if err != nil || reply.Say != "Sent." || ran != 1 || requests != 3 {
+		t.Fatalf("reply=%+v err=%v ran=%d requests=%d", reply, err, ran, requests)
+	}
+	if strings.Contains(resent, `\"say\":\"\"`) || !strings.Contains(resent, "function_call_output") {
+		t.Fatalf("resend should carry the tool result but not the empty answer: %s", resent)
+	}
+}
+
+func TestBackendEmptyAnswerFailsAfterOneResend(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		respond(w, `[{"type":"reasoning","summary":[]}]`)
+	}))
+	defer server.Close()
+	backend := &Backend{Client: server.Client(), URL: server.URL, Auth: testAuth, Model: "m"}
+	if _, err := backend.Answer(context.Background(), nil); err == nil || err.Error() != "the backend produced no answer" || requests != 2 {
+		t.Fatalf("err=%v requests=%d", err, requests)
 	}
 }
 

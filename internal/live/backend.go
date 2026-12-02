@@ -81,7 +81,10 @@ func (b *Backend) Answer(ctx context.Context, input []map[string]any) (Reply, er
 
 // AnswerWithin is Answer with room for more tool rounds, for work like a call review.
 func (b *Backend) AnswerWithin(ctx context.Context, input []map[string]any, rounds int) (Reply, error) {
-	text, fetched, err := b.Complete(ctx, input, replyFormat, rounds)
+	text, fetched, err := b.complete(ctx, input, replyFormat, rounds, func(text string) bool {
+		var reply Reply
+		return json.Unmarshal([]byte(text), &reply) == nil && strings.TrimSpace(reply.Say) != ""
+	})
 	if err != nil {
 		return Reply{Fetched: fetched}, err
 	}
@@ -96,17 +99,25 @@ func (b *Backend) AnswerWithin(ctx context.Context, input []map[string]any, roun
 // Complete runs the tool loop for up to rounds requests and returns the final text in format, and
 // every tool call it made, also when it fails.
 func (b *Backend) Complete(ctx context.Context, input []map[string]any, format json.RawMessage, rounds int) (string, []Fetched, error) {
+	return b.complete(ctx, input, format, rounds, func(text string) bool { return strings.TrimSpace(text) != "" })
+}
+
+// complete resends once a round that called no tool and gave no answer, without that round's output,
+// so no tool runs twice.
+func (b *Backend) complete(ctx context.Context, input []map[string]any, format json.RawMessage, rounds int, answered func(string) bool) (string, []Fetched, error) {
 	items := make([]json.RawMessage, 0, len(input)+8)
 	for _, item := range input {
 		data, _ := json.Marshal(item)
 		items = append(items, data)
 	}
 	var fetched []Fetched
+	resent := false
 	for round := 0; round < rounds; round++ {
 		outputs, err := b.send(ctx, items, format)
 		if err != nil {
 			return "", fetched, err
 		}
+		asked := len(items)
 		var text []string
 		calls := 0
 		for _, output := range outputs {
@@ -146,7 +157,19 @@ func (b *Backend) Complete(ctx context.Context, input []map[string]any, format j
 			}
 		}
 		if calls == 0 {
-			return strings.Join(text, ""), fetched, nil
+			answer := strings.Join(text, "")
+			if answered(answer) || resent {
+				return answer, fetched, nil
+			}
+			var said []string
+			for _, output := range outputs {
+				if output.Type != "reasoning" {
+					said = append(said, string(output.Raw))
+				}
+			}
+			log.Printf("live: backend gave no answer and called no tool, resending once: %d items %s", len(outputs), truncate(strings.Join(said, " "), 2000))
+			items, resent = items[:asked], true
+			round--
 		}
 	}
 	return "", fetched, fmt.Errorf("the backend kept calling tools without answering")
