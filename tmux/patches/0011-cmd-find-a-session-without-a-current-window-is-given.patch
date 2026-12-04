@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Agency <agency@localhost>
+Date: Fri, 4 Dec 2026 11:17:49 +0000
+Subject: cmd-find: a session without a current window is given one instead of
+ dereferenced (agency, tmux crash at cmd-find.c:1153 and :830)
+
+---
+ cmd-find.c | 43 ++++++++++++++++++++++++++++++++++++-------
+ session.c  | 20 ++++++++++++++++++++
+ tmux.h     |  1 +
+ 3 files changed, 57 insertions(+), 7 deletions(-)
+
+diff --git a/cmd-find.c b/cmd-find.c
+index fa67621..c447091 100644
+--- a/cmd-find.c
++++ b/cmd-find.c
+@@ -36,6 +36,7 @@ static const char *cmd_find_map_table(const char *[][2], const char *);
+ 
+ static void	cmd_find_log_state(const char *, struct cmd_find_state *);
+ static int	cmd_find_get_session(struct cmd_find_state *, const char *);
++static int	cmd_find_get_session1(struct cmd_find_state *, const char *);
+ static int	cmd_find_get_window(struct cmd_find_state *, const char *, int);
+ static int	cmd_find_get_window_with_session(struct cmd_find_state *,
+ 		    const char *);
+@@ -135,6 +136,8 @@ cmd_find_session_better(struct session *s, struct session *than, int flags)
+ {
+ 	int	attached;
+ 
++	if (session_get_current(s) == NULL)
++		return (0);
+ 	if (than == NULL)
+ 		return (1);
+ 	if (flags & CMD_FIND_PREFER_UNATTACHED) {
+@@ -246,6 +249,17 @@ cmd_find_map_table(const char *table[][2], const char *s)
+ /* Find session from string. Fills in s. */
+ static int
+ cmd_find_get_session(struct cmd_find_state *fs, const char *session)
++{
++	if (cmd_find_get_session1(fs, session) != 0)
++		return (-1);
++	if (session_get_current(fs->s) == NULL)
++		return (-1);
++	return (0);
++}
++
++/* Find a session from a string, whether or not it has a current window. */
++static int
++cmd_find_get_session1(struct cmd_find_state *fs, const char *session)
+ {
+ 	struct session	*s, *s_loop;
+ 	struct client	*c;
+@@ -359,7 +373,9 @@ cmd_find_get_window_with_session(struct cmd_find_state *fs, const char *window)
+ 	 * Start with the current window as the default. So if only an index is
+ 	 * found, the window will be the current.
+ 	 */
+-	fs->wl = fs->s->curw;
++	fs->wl = session_get_current(fs->s);
++	if (fs->wl == NULL)
++		return (-1);
+ 	fs->w = fs->wl->window;
+ 
+ 	/* Check for window ids starting with @. */
+@@ -548,7 +564,9 @@ cmd_find_get_pane_with_session(struct cmd_find_state *fs, const char *pane)
+ 	}
+ 
+ 	/* Otherwise use the current window. */
+-	fs->wl = fs->s->curw;
++	fs->wl = session_get_current(fs->s);
++	if (fs->wl == NULL)
++		return (-1);
+ 	fs->idx = fs->wl->idx;
+ 	fs->w = fs->wl->window;
+ 
+@@ -725,9 +743,11 @@ cmd_find_from_session(struct cmd_find_state *fs, struct session *s, int flags)
+ 	cmd_find_clear_state(fs, flags);
+ 
+ 	fs->s = s;
+-	fs->wl = fs->s->curw;
+-	fs->w = fs->wl->window;
+-	fs->wp = fs->w->active;
++	fs->wl = session_get_current(s);
++	if (fs->wl != NULL) {
++		fs->w = fs->wl->window;
++		fs->wp = fs->w->active;
++	}
+ 
+ 	cmd_find_log_state(__func__, fs);
+ }
+@@ -825,7 +845,11 @@ cmd_find_from_nothing(struct cmd_find_state *fs, int flags)
+ 		cmd_find_clear_state(fs, flags);
+ 		return (-1);
+ 	}
+-	fs->wl = fs->s->curw;
++	fs->wl = session_get_current(fs->s);
++	if (fs->wl == NULL) {
++		cmd_find_clear_state(fs, flags);
++		return (-1);
++	}
+ 	fs->idx = fs->wl->idx;
+ 	fs->w = fs->wl->window;
+ 	fs->wp = fs->w->active;
+@@ -865,7 +889,7 @@ cmd_find_from_client(struct cmd_find_state *fs, struct client *c, int flags)
+ 		return (cmd_find_from_nothing(fs, flags));
+ 
+ 	/* If this is an attached client, all done. */
+-	if (c->session != NULL) {
++	if (c->session != NULL && session_get_current(c->session) != NULL) {
+ 		cmd_find_clear_state(fs, flags);
+ 
+ 		fs->wp = server_client_get_pane(c);
+@@ -999,6 +1023,11 @@ cmd_find_target(struct cmd_find_state *fs, struct cmdq_item *item,
+ 			cmdq_error(item, "no current client");
+ 			goto error;
+ 		}
++		if (c->session == NULL ||
++		    session_get_current(c->session) == NULL) {
++			cmdq_error(item, "no current window");
++			goto error;
++		}
+ 		fs->wl = c->session->curw;
+ 		fs->wp = c->session->curw->window->active;
+ 		fs->w = c->session->curw->window;
+diff --git a/session.c b/session.c
+index b941d06..172a457 100644
+--- a/session.c
++++ b/session.c
+@@ -322,6 +322,26 @@ session_previous_session(struct session *s, struct sort_criteria *sort_crit)
+ 	return (s);
+ }
+ 
++/* Get the current window, choosing one if the session has lost it. */
++struct winlink *
++session_get_current(struct session *s)
++{
++	struct winlink	*wl;
++
++	if (s->curw != NULL)
++		return (s->curw);
++
++	if ((wl = TAILQ_FIRST(&s->lastw)) == NULL)
++		wl = RB_MIN(winlinks, &s->windows);
++	if (wl != NULL) {
++		log_debug("%s: session %s has no current window, using %d",
++		    __func__, s->name, wl->idx);
++		winlink_stack_remove(&s->lastw, wl);
++		s->curw = wl;
++	}
++	return (wl);
++}
++
+ /* Attach a window to a session. */
+ struct winlink *
+ session_attach(struct session *s, struct window *w, int idx, char **cause)
+diff --git a/tmux.h b/tmux.h
+index 77f1b36..1fead11 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -3711,6 +3711,7 @@ int		 session_previous(struct session *, int);
+ int		 session_select(struct session *, int);
+ int		 session_last(struct session *);
+ int		 session_set_current(struct session *, struct winlink *);
++struct winlink	*session_get_current(struct session *);
+ struct session_group *session_group_contains(struct session *);
+ struct session_group *session_group_find(const char *);
+ struct session_group *session_group_new(const char *);

@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Agency <agency@localhost>
+Date: Fri, 4 Dec 2026 11:13:32 +0000
+Subject: control_ready: return when the client has no control state (agency
+ guard for the dead-client path)
+
+---
+ control.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/control.c b/control.c
+index 45e6196..de0f04f 100644
+--- a/control.c
++++ b/control.c
+@@ -812,7 +812,11 @@ control_start(struct client *c)
+ void
+ control_ready(struct client *c)
+ {
+-	bufferevent_enable(c->control_state->read_event, EV_READ);
++	struct control_state	*cs = c->control_state;
++
++	if (cs == NULL)
++		return;
++	bufferevent_enable(cs->read_event, EV_READ);
+ }
+ 
+ /* Discard all output for a client. */

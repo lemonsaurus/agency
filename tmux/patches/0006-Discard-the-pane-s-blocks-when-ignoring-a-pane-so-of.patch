@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Agency <agency@localhost>
+Date: Fri, 4 Dec 2026 11:13:32 +0000
+Subject: Discard the pane's blocks when ignoring a pane so offsets do not
+ point outside the data (upstream 608f307, GitHub issue 5905)
+
+---
+ control.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/control.c b/control.c
+index b88072d..45e6196 100644
+--- a/control.c
++++ b/control.c
+@@ -519,6 +519,7 @@ control_write_output(struct client *c, struct window_pane *wp)
+ 
+ ignore:
+ 	log_debug("%s: %s: ignoring pane %%%u", __func__, c->name, wp->id);
++	control_discard_pane(c, cp);
+ 	window_pane_update_used_data(wp, &cp->offset, SIZE_MAX);
+ 	window_pane_update_used_data(wp, &cp->queued, SIZE_MAX);
+ }

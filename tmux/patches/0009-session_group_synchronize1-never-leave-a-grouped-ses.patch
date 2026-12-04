@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Agency <agency@localhost>
+Date: Fri, 4 Dec 2026 11:17:07 +0000
+Subject: session_group_synchronize1: never leave a grouped session without a
+ current window, and follow its window when the target renumbered (agency,
+ tmux crash at cmd-find.c:1153)
+
+---
+ session.c | 57 ++++++++++++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 48 insertions(+), 9 deletions(-)
+
+diff --git a/session.c b/session.c
+index 87aceea..bda2ce2 100644
+--- a/session.c
++++ b/session.c
+@@ -639,18 +639,24 @@ session_group_synchronize1(struct session *target, struct session *s)
+ {
+ 	struct winlinks		 old_windows, *ww;
+ 	struct winlink_stack	 old_lastw;
+-	struct winlink		*wl, *wl2;
++	struct winlink		*wl, *wl2, *old_curw;
+ 
+ 	/* Don't do anything if the session is empty (it'll be destroyed). */
+ 	ww = &target->windows;
+ 	if (RB_EMPTY(ww))
+ 		return;
+ 
+-	/* If the current window has vanished, move to the next now. */
++	/*
++	 * If the current window has vanished, move to the next now. The target
++	 * may have been renumbered, so a window that is still there at another
++	 * index has not vanished.
++	 */
+ 	if (s->curw != NULL &&
+ 	    winlink_find_by_index(ww, s->curw->idx) == NULL &&
++	    winlink_find_by_window(ww, s->curw->window) == NULL &&
+ 	    session_last(s) != 0 && session_previous(s, 0) != 0)
+ 		session_next(s, 0);
++	old_curw = s->curw;
+ 
+ 	/* Save the old pointer and reset it. */
+ 	memcpy(&old_windows, &s->windows, sizeof old_windows);
+@@ -665,23 +671,56 @@ session_group_synchronize1(struct session *target, struct session *s)
+ 		wl2->flags |= wl->flags & WINLINK_ALERTFLAGS;
+ 	}
+ 
+-	/* Fix up the current window. */
+-	if (s->curw != NULL)
+-		s->curw = winlink_find_by_index(&s->windows, s->curw->idx);
+-	else
+-		s->curw = winlink_find_by_index(&s->windows, target->curw->idx);
++	/*
++	 * Fix up the current window: stay on the same window, wherever the
++	 * target has it, or else at the same index. A session with no current
++	 * window takes the target's.
++	 */
++	if (old_curw != NULL) {
++		s->curw = winlink_find_by_index(&s->windows, old_curw->idx);
++		if (s->curw == NULL || s->curw->window != old_curw->window) {
++			wl = winlink_find_by_window(&s->windows,
++			    old_curw->window);
++			if (wl != NULL)
++				s->curw = wl;
++		}
++	} else if (target->curw != NULL) {
++		s->curw = winlink_find_by_index(&s->windows,
++		    target->curw->idx);
++	} else
++		s->curw = NULL;
+ 
+ 	/* Fix up the last window stack. */
+ 	memcpy(&old_lastw, &s->lastw, sizeof old_lastw);
+ 	TAILQ_INIT(&s->lastw);
+ 	TAILQ_FOREACH(wl, &old_lastw, sentry) {
+-		wl2 = winlink_find_by_index(&s->windows, wl->idx);
+-		if (wl2 != NULL) {
++		wl2 = winlink_find_by_window(&s->windows, wl->window);
++		if (wl2 != NULL && wl2 != s->curw) {
+ 			TAILQ_INSERT_TAIL(&s->lastw, wl2, sentry);
+ 			wl2->flags |= WINLINK_VISITED;
+ 		}
+ 	}
+ 
++	/*
++	 * The current window is gone from the target and so is its index. Never
++	 * leave the session without one: it would crash anything that looks up
++	 * the session. Take the last window, then the next one after the old
++	 * index, then the last.
++	 */
++	if (s->curw == NULL) {
++		wl = TAILQ_FIRST(&s->lastw);
++		if (wl == NULL) {
++			RB_FOREACH(wl, winlinks, &s->windows) {
++				if (old_curw == NULL || wl->idx >= old_curw->idx)
++					break;
++			}
++			if (wl == NULL)
++				wl = RB_MAX(winlinks, &s->windows);
++		}
++		winlink_stack_remove(&s->lastw, wl);
++		s->curw = wl;
++	}
++
+ 	/* Then free the old winlinks list. */
+ 	while (!RB_EMPTY(&old_windows)) {
+ 		wl = RB_ROOT(&old_windows);

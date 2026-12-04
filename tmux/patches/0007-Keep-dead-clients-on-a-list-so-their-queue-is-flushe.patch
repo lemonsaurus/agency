@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Agency <agency@localhost>
+Date: Fri, 4 Dec 2026 11:13:32 +0000
+Subject: Keep dead clients on a list so their queue is flushed and nothing
+ runs for them (upstream dc9837f, GitHub issue 5789, plus agency guards)
+
+---
+ cmd-queue.c     | 3 +++
+ file.c          | 1 +
+ server-client.c | 7 +++++++
+ server.c        | 2 ++
+ tmux.h          | 1 +
+ 5 files changed, 14 insertions(+)
+
+diff --git a/cmd-queue.c b/cmd-queue.c
+index 2a22151..9cf57d3 100644
+--- a/cmd-queue.c
++++ b/cmd-queue.c
+@@ -607,6 +607,9 @@ cmdq_fire_command(struct cmdq_item *item)
+ 	int			 flags, quiet = 0;
+ 	char			*tmp;
+ 
++	if (item->client != NULL && (item->client->flags & CLIENT_DEAD))
++		return (CMD_RETURN_ERROR);
++
+ 	if (cfg_finished)
+ 		cmdq_add_message(item);
+ 	if (log_get_level() > 1) {
+diff --git a/file.c b/file.c
+index 0e10b37..5d7ffd8 100644
+--- a/file.c
++++ b/file.c
+@@ -185,6 +185,7 @@ file_can_print(struct client *c)
+ {
+ 	if (c == NULL ||
+ 	    (c->flags & CLIENT_ATTACHED) ||
++	    (c->flags & CLIENT_DEAD) ||
+ 	    (c->flags & CLIENT_CONTROL))
+ 		return (0);
+ 	return (1);
+diff --git a/server-client.c b/server-client.c
+index 52886f0..61a856a 100644
+--- a/server-client.c
++++ b/server-client.c
+@@ -63,6 +63,9 @@ server_client_window_cmp(struct client_window *cw1,
+ }
+ RB_GENERATE(client_windows, client_window, entry, server_client_window_cmp);
+ 
++/* Clients that have been lost but not yet freed. */
++struct clients dead_clients = TAILQ_HEAD_INITIALIZER(dead_clients);
++
+ /* Number of attached clients. */
+ u_int
+ server_client_how_many(void)
+@@ -453,8 +456,11 @@ server_client_lost(struct client *c)
+ 	}
+ 
+ 	TAILQ_REMOVE(&clients, c, entry);
++	TAILQ_INSERT_TAIL(&dead_clients, c, entry);
+ 	log_debug("lost client %p", c);
+ 
++	cmdq_next(c);
++
+ 	if (c->flags & CLIENT_ATTACHED) {
+ 		server_client_attached_lost(c);
+ 		notify_client("client-detached", c);
+@@ -530,6 +536,7 @@ server_client_free(__unused int fd, __unused short events, void *arg)
+ 
+ 	log_debug("free client %p (%d references)", c, c->references);
+ 
++	TAILQ_REMOVE(&dead_clients, c, entry);
+ 	cmdq_free(c->queue);
+ 
+ 	if (c->references == 0) {
+diff --git a/server.c b/server.c
+index 49cac8b..a490c48 100644
+--- a/server.c
++++ b/server.c
+@@ -274,6 +274,8 @@ server_loop(void)
+ 			if (c->flags & CLIENT_IDENTIFIED)
+ 				items += cmdq_next(c);
+ 		}
++		TAILQ_FOREACH(c, &dead_clients, entry)
++			items += cmdq_next(c);
+ 	} while (items != 0);
+ 
+ 	server_client_loop();
+diff --git a/tmux.h b/tmux.h
+index 5dc86b2..77f1b36 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -3062,6 +3062,7 @@ void printflike(1, 2) server_add_message(const char *, ...);
+ int	 server_create_socket(uint64_t, char **);
+ 
+ /* server-client.c */
++extern struct clients dead_clients;
+ RB_PROTOTYPE(client_windows, client_window, entry, server_client_window_cmp);
+ u_int	 server_client_how_many(void);
+ void	 server_client_set_overlay(struct client *, u_int, overlay_check_cb,

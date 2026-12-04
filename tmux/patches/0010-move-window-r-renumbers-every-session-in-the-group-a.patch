@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Agency <agency@localhost>
+Date: Fri, 4 Dec 2026 11:17:07 +0000
+Subject: move-window -r renumbers every session in the group, as
+ renumber-windows does, and a session without a current window falls back to
+ base-index (agency)
+
+---
+ cmd-move-window.c | 7 ++++++-
+ session.c         | 2 +-
+ 2 files changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/cmd-move-window.c b/cmd-move-window.c
+index 4b90e70..f5c0b03 100644
+--- a/cmd-move-window.c
++++ b/cmd-move-window.c
+@@ -65,6 +65,7 @@ cmd_move_window_exec(struct cmd *self, struct cmdq_item *item)
+ 	const char		*tflag = args_get(args, 't');
+ 	struct session		*src = source->s;
+ 	struct session		*dst;
++	struct session_group	*sg;
+ 	struct winlink		*wl = source->wl;
+ 	char			*cause;
+ 	int			 idx, kflag, dflag, sflag, before;
+@@ -74,7 +75,11 @@ cmd_move_window_exec(struct cmd *self, struct cmdq_item *item)
+ 		    CMD_FIND_QUIET) != 0)
+ 			return (CMD_RETURN_ERROR);
+ 
+-		session_renumber_windows(target.s);
++		if ((sg = session_group_contains(target.s)) != NULL) {
++			TAILQ_FOREACH(dst, &sg->sessions, gentry)
++				session_renumber_windows(dst);
++		} else
++			session_renumber_windows(target.s);
+ 		recalculate_sizes();
+ 		server_status_session(target.s);
+ 
+diff --git a/session.c b/session.c
+index bda2ce2..b941d06 100644
+--- a/session.c
++++ b/session.c
+@@ -746,7 +746,7 @@ session_renumber_windows(struct session *s)
+ 
+ 	/* Start renumbering from the base-index if it's set. */
+ 	new_idx = options_get_number(s->options, "base-index");
+-	new_curw_idx = 0;
++	new_curw_idx = new_idx;
+ 
+ 	/* Go through the winlinks and assign new indexes. */
+ 	RB_FOREACH(wl, winlinks, &old_wins) {

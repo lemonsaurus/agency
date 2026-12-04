@@ -1,4 +1,4 @@
-.PHONY: build install install-claudejail install-claudejail-mac uninstall run clean test lint pane-guard
+.PHONY: build tmux test-tmux install-tmux install install-claudejail install-claudejail-mac uninstall run clean test lint pane-guard
 
 BINARY := agency
 INSTALL_DIR := $(HOME)/.local/bin
@@ -16,6 +16,19 @@ pane-guard:
 		echo "  cd $(CURDIR) && git log --oneline -5 && make install && systemctl --user restart agency.service"; \
 		exit 1; \
 	fi
+
+# Agency's tmux: upstream plus tmux/patches, built with -g -O2 and archived by build-id.
+tmux:
+	tmux/build.sh
+
+test-tmux: tmux
+	tmux/tests/curw.sh build/tmux/tmux
+
+install-tmux: pane-guard tmux
+	mkdir -p $(INSTALL_DIR)
+	cp build/tmux/tmux $(INSTALL_DIR)/tmux.new
+	mv $(INSTALL_DIR)/tmux.new $(INSTALL_DIR)/tmux
+	@echo "Installed $$($(INSTALL_DIR)/tmux -V) to $(INSTALL_DIR)/tmux. The running server keeps the old binary until it restarts."
 
 install: pane-guard build
 	mkdir -p $(INSTALL_DIR)

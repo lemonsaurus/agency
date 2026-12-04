@@ -1,0 +1,7 @@
+# Upstream tmux the patches in patches/ apply to. build.sh fetches the tarball
+# and checks the checksum.
+UPSTREAM_VERSION=3.7c
+UPSTREAM_URL=https://github.com/tmux/tmux/releases/download/3.7c/tmux-3.7c.tar.gz
+UPSTREAM_SHA256=7c60cae9a0e25288e2e24750aafc9e8800fc7fd4555e447e1b29ee4201cfb3bf
+# Agency's own revision: the binary reports UPSTREAM_VERSION+agencyN.
+AGENCY_REVISION=4

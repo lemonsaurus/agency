@@ -9,3 +9,4 @@ bin/
 *.pem
 *.key
 credentials.json
+/build/

@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Agency <agency@localhost>
+Date: Fri, 4 Dec 2026 11:13:32 +0000
+Subject: Reset the menu callback before firing it: crash when killing a window
+ (upstream 4054188, GitHub issue 5810)
+
+---
+ menu.c | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/menu.c b/menu.c
+index 31f4529..d75262e 100644
+--- a/menu.c
++++ b/menu.c
+@@ -321,6 +321,7 @@ menu_key_cb(struct client *c, void *data, struct key_event *event)
+ 	struct cmdq_state		*state;
+ 	enum cmd_parse_status		 status;
+ 	char				*error;
++	menu_choice_cb			 cb;
+ 
+ 	if (KEYC_IS_MOUSE(event->key)) {
+ 		if (md->flags & MENU_NOMOUSE) {
+@@ -489,9 +490,10 @@ chosen:
+ 		return (1);
+ 	}
+ 	if (md->cb != NULL) {
+-	    md->cb(md->menu, md->choice, item->key, md->data);
+-	    md->cb = NULL;
+-	    return (1);
++		cb = md->cb;
++		md->cb = NULL;
++		cb(md->menu, md->choice, item->key, md->data);
++		return (1);
+ 	}
+ 
+ 	if (md->item != NULL)
