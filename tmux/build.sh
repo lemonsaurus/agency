@@ -49,23 +49,23 @@ cp "$src/tmux" "$bin"
 
 buildid=$(readelf -n "$bin" | awk '/Build ID/ {print $3}')
 dest=$archive/$buildid
+mkdir -p "$dest"
 if [ ! -e "$dest/tmux" ]; then
-	mkdir -p "$dest"
 	cp "$bin" "$dest/tmux"
 	# Patched source without objects, so gdb shows lines and locals.
 	tar -czf "$dest/source.tar.gz" -C "$src" --exclude='*.o' --exclude='*.Po' \
 		--exclude=tmux --exclude=.deps --exclude='*.log' .
-	{
-		echo "version: $full"
-		echo "build-id: $buildid"
-		echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-		echo "arch: $(uname -m)"
-		echo "cc: $(gcc --version | head -1)"
-		echo "srcdir: $src"
-		echo "repo: $(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
-		echo "patches:"
-		(cd "$here/patches" && sha256sum -- *.patch) | sed 's/^/  /'
-	} >"$dest/build-info.txt"
 fi
+{
+	echo "version: $full"
+	echo "build-id: $buildid"
+	echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	echo "arch: $(uname -m)"
+	echo "cc: $(gcc --version | head -1)"
+	echo "srcdir: $src"
+	echo "repo: $(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
+	echo "patches:"
+	(cd "$here/patches" && sha256sum -- *.patch) | sed 's/^/  /'
+} >"$dest/build-info.txt"
 echo "archived: $dest" >&2
 echo "$bin"
