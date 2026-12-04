@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lemonsaurus/agency/internal/control"
+	"github.com/lemonsaurus/agency/internal/crashes"
 	"github.com/lemonsaurus/agency/internal/ipc"
 	"github.com/lemonsaurus/agency/internal/manifest"
 	"github.com/lemonsaurus/agency/internal/restore"
@@ -49,6 +50,8 @@ type recovery struct {
 	setup func(ctx context.Context)
 	// restored runs when a rebuild finishes, so the manifest writer starts again.
 	restored func()
+	// crashes collects the crash report apport writes when the server dies.
+	crashes *crashes.Collector
 }
 
 func (r *recovery) paths() (string, string) {
@@ -114,6 +117,7 @@ func (r *recovery) watch(ctx context.Context) {
 // holds. cause is what the daemon saw.
 func (r *recovery) revive(ctx context.Context, cause error) {
 	log.Printf("recovery: tmux server is gone: %v", cause)
+	go r.collectCrashes(ctx, 3)
 	path, pending := r.paths()
 	unlock, err := manifest.Lock(pending)
 	if err != nil {
@@ -140,6 +144,32 @@ func (r *recovery) revive(ctx context.Context, cause error) {
 		r.run(ctx, state)
 	} else if r.restored != nil {
 		r.restored()
+	}
+}
+
+// collectCrashes moves apport's tmux crash reports out of /var/crash and logs
+// what they hold. A server that was killed rather than crashed leaves none, so
+// it looks again up to tries times, 20 seconds apart, while apport may still be
+// writing.
+func (r *recovery) collectCrashes(ctx context.Context, tries int) {
+	if r.crashes == nil {
+		return
+	}
+	for i := 0; i < tries; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(20 * time.Second):
+			}
+		}
+		records := r.crashes.Collect(ctx)
+		for _, rec := range records {
+			log.Printf("recovery: tmux crashed with %s at %s running %q (%s); report in %s", rec.Signal, rec.At.Format(time.RFC3339), rec.Command, rec.Version, rec.Dir)
+		}
+		if len(records) > 0 {
+			return
+		}
 	}
 }
 

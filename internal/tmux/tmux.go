@@ -25,6 +25,7 @@ type Commander interface {
 type ExecCommander struct {
 	TmuxBin    string // defaults to "tmux"
 	SocketName string // tmux -L server name; empty for the default server
+	Log        *CommandLog
 }
 
 func (e *ExecCommander) bin() string {
@@ -53,6 +54,7 @@ func (e *ExecCommander) Run(ctx context.Context, args ...string) (string, error)
 	case commandSlots <- struct{}{}:
 		defer func() { <-commandSlots }()
 	case <-ctx.Done():
+		e.Log.record(args, time.Now(), ctx.Err(), false, false)
 		return "", ctx.Err()
 	}
 	cmd := exec.CommandContext(ctx, e.bin(), e.args(args)...)
@@ -60,7 +62,9 @@ func (e *ExecCommander) Run(ctx context.Context, args ...string) (string, error)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	start := time.Now()
 	err := cmd.Run()
+	e.Log.record(args, start, err, false, false)
 	if err != nil {
 		if ctx.Err() != nil {
 			err = ctx.Err()
@@ -75,7 +79,11 @@ func (e *ExecCommander) Exec(ctx context.Context, args ...string) error {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	start := time.Now()
+	e.Log.record(args, start, nil, true, true)
+	err := cmd.Run()
+	e.Log.record(args, start, err, true, false)
+	return err
 }
 
 // PaneInfo represents a tmux pane.
@@ -115,7 +123,7 @@ type Client struct {
 
 func NewClient(sessionName, configPath string) *Client {
 	return &Client{
-		Cmd:         &ExecCommander{SocketName: os.Getenv("AGENCY_TMUX_SOCKET")},
+		Cmd:         &ExecCommander{SocketName: os.Getenv("AGENCY_TMUX_SOCKET"), Log: DefaultCommandLog()},
 		SessionName: sessionName,
 		ConfigPath:  configPath,
 	}

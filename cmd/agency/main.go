@@ -25,6 +25,7 @@ import (
 	"github.com/lemonsaurus/agency/internal/coalesce"
 	"github.com/lemonsaurus/agency/internal/config"
 	"github.com/lemonsaurus/agency/internal/control"
+	"github.com/lemonsaurus/agency/internal/crashes"
 	"github.com/lemonsaurus/agency/internal/ipc"
 	"github.com/lemonsaurus/agency/internal/manifest"
 	"github.com/lemonsaurus/agency/internal/order"
@@ -723,7 +724,7 @@ func startDaemon(cfg *config.Config, cloud bool, controllerPane string) *daemon 
 	tmuxSocket := ""
 	if cloud {
 		tmuxSocket = "agency-" + sessionName
-		tc.Cmd = &tmux.ExecCommander{SocketName: tmuxSocket}
+		tc.Cmd = &tmux.ExecCommander{SocketName: tmuxSocket, Log: tmux.DefaultCommandLog()}
 	}
 
 	// Set up signal handling with double Ctrl+C.
@@ -868,7 +869,8 @@ func startDaemon(cfg *config.Config, cloud bool, controllerPane string) *daemon 
 
 	if cloud {
 		go writer.Run(ctx)
-		rec := &recovery{tc: tc, mgr: mgr, socket: sockPath, alert: alert, setup: setupEnv, restored: writer.Poke}
+		rec := &recovery{tc: tc, mgr: mgr, socket: sockPath, alert: alert, setup: setupEnv, restored: writer.Poke, crashes: crashes.Default()}
+		go rec.collectCrashes(ctx, 1)
 		go rec.resume(ctx)
 		go rec.watch(ctx)
 	}
