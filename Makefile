@@ -2,7 +2,7 @@
 
 BINARY := agency
 INSTALL_DIR := $(HOME)/.local/bin
-GO := $(shell which go 2>/dev/null || echo /usr/local/go/bin/go)
+GO := $(shell which go 2>/dev/null || echo $(HOME)/.pi/agent/bin/go)
 
 build:
 	mkdir -p bin
