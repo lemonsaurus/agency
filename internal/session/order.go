@@ -10,6 +10,7 @@ import (
 
 	"github.com/lemonsaurus/agency/internal/cloud"
 	"github.com/lemonsaurus/agency/internal/order"
+	"github.com/lemonsaurus/agency/internal/tmux"
 )
 
 // skyWindow is one window of a world, named after the group it shows.
@@ -91,8 +92,7 @@ func (m *Manager) boxOrder(ctx context.Context, change func([]string) []string) 
 }
 
 // moveGroup places a box window at index, counted from 1 as the devices'
-// status bars show it. The target is a group, a window or pane id inside
-// one, or the index a group shows at.
+// status bars show it.
 func (m *Manager) moveGroup(ctx context.Context, target string, index int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -100,25 +100,33 @@ func (m *Manager) moveGroup(ctx context.Context, target string, index int) error
 	if err != nil {
 		return err
 	}
-	group := ""
-	if slices.Contains(names, target) {
-		group = target
-	} else if panes, err := m.tmux.ListPanes(ctx); err == nil {
-		for _, pane := range panes {
-			if pane.ID == target || pane.WindowID == target {
-				group = cloud.Group(pane)
-				break
-			}
-		}
+	panes, err := m.tmux.ListPanes(ctx)
+	if err != nil {
+		return err
 	}
-	if at, err := strconv.Atoi(target); group == "" && err == nil && at >= 1 && at <= len(names) {
-		group = names[at-1]
-	}
-	if group == "" {
-		return fmt.Errorf("window %q not found", target)
+	group, err := boxGroup(panes, names, target)
+	if err != nil {
+		return err
 	}
 	_, err = m.boxOrder(ctx, func(names []string) []string { return order.Place(names, group, index-1) })
 	return err
+}
+
+// boxGroup resolves a box window target to its group: a group, a window or
+// pane id inside one, or the index a group shows at in names, counted from 1.
+func boxGroup(panes []tmux.PaneInfo, names []string, target string) (string, error) {
+	if slices.Contains(names, target) || slices.ContainsFunc(panes, func(pane tmux.PaneInfo) bool { return cloud.Group(pane) == target }) {
+		return target, nil
+	}
+	for _, pane := range panes {
+		if pane.ID == target || pane.WindowID == target {
+			return cloud.Group(pane), nil
+		}
+	}
+	if at, err := strconv.Atoi(target); err == nil && at >= 1 && at <= len(names) {
+		return names[at-1], nil
+	}
+	return "", fmt.Errorf("window %q not found", target)
 }
 
 // skyWindows lists this device's sky windows in order. A window is named

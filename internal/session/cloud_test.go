@@ -3,12 +3,14 @@ package session
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lemonsaurus/agency/internal/cloud"
 	"github.com/lemonsaurus/agency/internal/control"
+	"github.com/lemonsaurus/agency/internal/order"
 	"github.com/lemonsaurus/agency/internal/tmux"
 )
 
@@ -198,6 +200,36 @@ func TestBoxRenameWindowRegroupsAgents(t *testing.T) {
 	}
 	if err := mgr.RenameWindow(ctx, "missing", "x"); err == nil {
 		t.Fatal("renamed a group with no agents")
+	}
+}
+
+func TestBoxRenameWindowTakesAWindowIdOrIndex(t *testing.T) {
+	ctx := context.Background()
+	mock := &testMock{listOutput: "0\tcontrol\t%0\t0\tpi\t/tmp\t1\t200\t\t\t\t\t\t@0\t\t\t\ttest\n" +
+		"10\tπ pi@a\t%1\t0\tpi\t/tmp\t1\t201\t\t\t\t\t\t@1\t\t\tjbench\ttest"}
+	mgr := newTestManager(mock)
+	mgr.WindowPerPane = true
+	var err error
+	if mgr.Order, err = order.Open(filepath.Join(t.TempDir(), "window-order.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.RenameWindow(ctx, "@1", "evals"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.RenameWindow(ctx, "1", "lobby"); err != nil {
+		t.Fatal(err)
+	}
+	var regrouped []string
+	for _, call := range mock.findCalls("set-option") {
+		if call[4] == "@agency_group" {
+			regrouped = append(regrouped, strings.Join(call[3:], " "))
+		}
+	}
+	if want := "%1 @agency_group evals,%0 @agency_group lobby"; strings.Join(regrouped, ",") != want {
+		t.Fatalf("regrouped = %v, want %s", regrouped, want)
+	}
+	if err := mgr.RenameWindow(ctx, "3", "x"); err == nil {
+		t.Fatal("renamed past the last window")
 	}
 }
 

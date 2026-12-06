@@ -297,30 +297,35 @@ func (m *Manager) killGroup(ctx context.Context, requester control.Requester, na
 	return nil
 }
 
-// renameGroup moves every agent of group target into group name. Ungrouped
-// agents belong to the default group.
-func (m *Manager) renameGroup(ctx context.Context, target, name string) error {
+// renameGroup moves every agent of the group target resolves to into group
+// name, and returns that group. Ungrouped agents belong to the default group.
+func (m *Manager) renameGroup(ctx context.Context, target, name string) (string, error) {
 	if strings.TrimSpace(name) == "" {
-		return fmt.Errorf("window name is required")
+		return "", fmt.Errorf("window name is required")
 	}
 	panes, err := m.tmux.ListPanes(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
-	found := false
+	var names []string
+	if m.Order != nil {
+		if names, err = m.boxOrder(ctx, nil); err != nil {
+			return "", err
+		}
+	}
+	group, err := boxGroup(panes, names, target)
+	if err != nil {
+		return "", err
+	}
 	for _, pane := range panes {
-		if cloud.Group(pane) != target {
+		if cloud.Group(pane) != group {
 			continue
 		}
 		if err := m.tmux.SetPaneOption(ctx, pane.ID, "@agency_group", name); err != nil {
-			return err
+			return "", err
 		}
-		found = true
 	}
-	if !found {
-		return fmt.Errorf("window %q not found", target)
-	}
-	return nil
+	return group, nil
 }
 
 func (m *Manager) labelViewer(ctx context.Context, paneID, windowID, label string) (string, error) {

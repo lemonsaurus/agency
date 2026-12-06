@@ -900,11 +900,12 @@ func (m *Manager) RenameWindow(ctx context.Context, target, name string) error {
 	defer m.mu.Unlock()
 
 	if m.WindowPerPane {
-		if err := m.renameGroup(ctx, target, name); err != nil {
+		group, err := m.renameGroup(ctx, target, name)
+		if err != nil {
 			return err
 		}
 		if m.Order != nil {
-			if _, err := m.Order.Update(func(names []string) []string { return order.Rename(names, target, name) }); err != nil {
+			if _, err := m.Order.Update(func(names []string) []string { return order.Rename(names, group, name) }); err != nil {
 				return err
 			}
 			_, _ = m.boxOrder(ctx, nil)
