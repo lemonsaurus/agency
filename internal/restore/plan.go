@@ -45,7 +45,7 @@ func Plan(m manifest.Manifest, opts Options) []Step {
 		for _, pane := range window.Panes {
 			step := Step{Pane: pane, Window: name, Command: pane.Command}
 			switch {
-			case window.Name == "control" && pane.Label == "" && isShell(pane.Command):
+			case window.Name == "control" && pane.Label == "" && pane.Session == "":
 				step.Skip = "control window"
 			case pane.Role == "":
 				step.Skip = "not an agent"
@@ -54,6 +54,9 @@ func Plan(m manifest.Manifest, opts Options) []Step {
 			}
 			if step.Skip == "" && pane.Session != "" && isPi(pane.Command) {
 				step.Command, step.Resumed = ResumeCommand(pane.Command, pane.Session), true
+			} else if step.Skip == "" && pane.Session != "" && isShell(pane.Command) {
+				// Pi was started inside the shell.
+				step.Command, step.Resumed = ResumeCommand("pi", pane.Session), true
 			}
 			byID[pane.ID] = len(steps)
 			steps = append(steps, step)

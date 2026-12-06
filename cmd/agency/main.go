@@ -1137,6 +1137,19 @@ func runReparent(args []string) {
 	}
 }
 
+// runRestartTmux is `agency restart-tmux`, for Lemon.
+func runRestartTmux() {
+	resp, err := ipc.SendMessage(socketPath(loadConfig().Session.Name), "restart-tmux:")
+	if err == nil && strings.HasPrefix(resp, "error: ") {
+		err = errors.New(strings.TrimPrefix(resp, "error: "))
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(resp)
+}
+
 func runApprovePromotion(args []string) {
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, "Usage: agency approve-promotion <pane-id>")

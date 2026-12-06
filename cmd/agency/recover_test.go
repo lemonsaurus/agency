@@ -106,6 +106,10 @@ func TestServeRestoresTheSessionAfterTmuxDies(t *testing.T) {
 	if got["Boss"][4] == "" || got["Kid"][4] == "" {
 		t.Fatalf("restored panes do not name their old IDs: %v", got)
 	}
+	// The new server's own first shell goes once the agents are back.
+	if labels := tmux("list-panes", "-s", "-t", session, "-F", "#{pane_id} #{@agency_task_label}"); len(strings.Split(labels, "\n")) != 2 {
+		t.Fatalf("panes after restore = %q, want only Boss and Kid", labels)
+	}
 	if out := agency("restore"); !strings.Contains(out, "Nothing to restore") {
 		t.Fatalf("second restore = %q", out)
 	}

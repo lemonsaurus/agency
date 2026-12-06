@@ -160,9 +160,16 @@ func TestPlanKeepsAControllerRunningInTheControlWindow(t *testing.T) {
 	m := manifest.Manifest{Windows: []manifest.Window{{Name: "control", Panes: []manifest.Pane{
 		{ID: "%0", Role: "controller", Command: "zsh"},
 		{ID: "%5", Role: "controller", Label: "Release", Command: "pi", Session: "/s/r.jsonl"},
+		{ID: "%7", Role: "controller", Label: "Eksamen", Command: "zsh", Session: "/s/e.jsonl"},
+		// The shell was running its startup's clear when the manifest was written.
+		{ID: "%9", Role: "controller", Command: "clear"},
 	}}}}
 	steps := Plan(m, Options{})
-	if steps[0].Skip != "control window" || steps[1].Skip != "" || !steps[1].Resumed {
+	if steps[0].Skip != "control window" || steps[1].Skip != "" || !steps[1].Resumed || steps[3].Skip != "control window" {
 		t.Fatalf("steps = %+v", steps)
+	}
+	// Lemon started Pi inside the shell; the conversation comes back, not the shell.
+	if steps[2].Command != "pi --session /s/e.jsonl" || !steps[2].Resumed {
+		t.Fatalf("shell running Pi = %+v", steps[2])
 	}
 }

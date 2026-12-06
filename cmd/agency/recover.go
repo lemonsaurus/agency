@@ -199,9 +199,6 @@ func (r *recovery) rebuild(ctx context.Context) error {
 	if r.setup != nil {
 		r.setup(ctx)
 	}
-	if err := r.tc.NameFirstWindow(ctx, "control"); err != nil {
-		log.Printf("recovery: naming control window: %v", err)
-	}
 	return r.mgr.AdoptOrphans(ctx)
 }
 
@@ -209,6 +206,7 @@ func (r *recovery) rebuild(ctx context.Context) error {
 // how it went.
 func (r *recovery) run(ctx context.Context, state manifest.Pending) {
 	_, pending := r.paths()
+	shells := r.firstShells(ctx)
 	result := restore.Run(ctx, localTarget{r.mgr, r.tc, r.socket}, state.Manifest, restore.Plan(state.Manifest, restore.Options{}), &state,
 		func(p manifest.Pending) error { return manifest.Save(pending, p) },
 		func(event restore.Event) {
@@ -219,6 +217,13 @@ func (r *recovery) run(ctx context.Context, state manifest.Pending) {
 				log.Printf("recovery: %s %s: %v", event.Step.Pane.ID, event.Kind, event.Err)
 			}
 		})
+	if len(result.Restored) > 0 {
+		for _, id := range shells {
+			if err := r.mgr.KillPane(ctx, control.Requester{}, id); err != nil {
+				log.Printf("recovery: closing the new server's shell %s: %v", id, err)
+			}
+		}
+	}
 	total := len(result.Restored) + len(result.Failed)
 	if result.Ok() {
 		server, _ := r.tc.ServerID(ctx)
@@ -232,6 +237,22 @@ func (r *recovery) run(ctx context.Context, state manifest.Pending) {
 		return
 	}
 	r.alert(fmt.Sprintf("The sky session is partly back: %d of %d panes restored. Run `agency restore` to finish.", len(result.Restored), total))
+}
+
+// firstShells are the unlabeled panes of the control window a new server
+// starts with, which the restored agents replace.
+func (r *recovery) firstShells(ctx context.Context) []string {
+	panes, err := r.tc.ListPanes(ctx)
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, pane := range panes {
+		if pane.Session == r.tc.SessionName && pane.WindowName == "control" && pane.TaskLabel == "" {
+			ids = append(ids, pane.ID)
+		}
+	}
+	return ids
 }
 
 // clearSessions removes the session-file notes of panes that no longer exist.
