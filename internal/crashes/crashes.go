@@ -231,21 +231,26 @@ func (c *Collector) symbolize(ctx context.Context, record *Record, core, full st
 }
 
 // build picks the archived build gdb accepts for core, newest first, and falls
-// back to the executable the report names. The returned info is nil for the
-// fallback.
+// back to the executable the report names while it is still the one that
+// crashed. The returned info is nil for the fallback.
 func (c *Collector) build(ctx context.Context, core, executable string) (string, map[string]string) {
 	dirs, _ := filepath.Glob(filepath.Join(c.Builds, "*", "tmux"))
 	sort.Slice(dirs, func(i, j int) bool { return modTime(dirs[i]).After(modTime(dirs[j])) })
 	for _, bin := range dirs {
-		out, _ := c.Run(ctx, "gdb", "-batch", "-nx", "-ex", "bt 1", bin, core)
-		if !bytes.Contains(out, []byte("may not match")) {
+		if c.wrote(ctx, bin, core) {
 			return bin, parseInfo(filepath.Join(filepath.Dir(bin), "build-info.txt"))
 		}
 	}
-	if _, err := os.Stat(executable); err == nil {
+	if _, err := os.Stat(executable); err == nil && c.wrote(ctx, executable, core) {
 		return executable, nil
 	}
 	return "", nil
+}
+
+// wrote is whether gdb takes bin for the binary that dumped core.
+func (c *Collector) wrote(ctx context.Context, bin, core string) bool {
+	out, _ := c.Run(ctx, "gdb", "-batch", "-nx", "-ex", "bt 1", bin, core)
+	return !bytes.Contains(out, []byte("may not match"))
 }
 
 func parseInfo(path string) map[string]string {

@@ -193,3 +193,23 @@ func TestCollectWithoutGdbKeepsTheReportAndSaysWhy(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A binary installed over the one that crashed is not the build that crashed.
+func TestCollectDoesNotStampAReplacedBinary(t *testing.T) {
+	c, crash := newCollector(t)
+	installed := filepath.Join(t.TempDir(), "tmux")
+	os.WriteFile(installed, nil, 0o755)
+	run := fake("", map[string]string{"Date": "Sun Dec  6 16:53:30 2026", "Signal": "11", "ExecutablePath": installed})
+	c.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == installed {
+			return []byte("tmux 3.7c+agency4"), nil
+		}
+		return run(ctx, name, args...)
+	}
+	os.WriteFile(filepath.Join(crash, "_tmux.1000.crash"), []byte("r"), 0o640)
+
+	records := c.Collect(context.Background())
+	if len(records) != 1 || records[0].Version != "" || records[0].Note != "no tmux binary to symbolize the core with" {
+		t.Fatalf("records = %+v", records)
+	}
+}
