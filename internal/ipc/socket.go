@@ -61,6 +61,9 @@ type Handler interface {
 	RestorePane(ctx context.Context, spec control.RestoreSpec) (string, error)
 	// Reparent puts a pane under a new parent, with its descendants' roots following.
 	Reparent(ctx context.Context, move control.Reparent) error
+	// RestartTmux ends the box's tmux server so recovery brings every pane
+	// back on the installed tmux, and says what it restarts.
+	RestartTmux(ctx context.Context) (string, error)
 }
 
 type spawnPayload struct {
@@ -409,6 +412,15 @@ func (s *Server) dispatch(line string, pid int) (string, error) {
 			return "", fmt.Errorf("reparent needs a pane and a parent")
 		}
 		return "", s.handler.Reparent(s.ctx, move)
+	case "restart-tmux":
+		requester, err := s.requester(pid)
+		if err != nil {
+			return "", err
+		}
+		if !requester.Human {
+			return "", fmt.Errorf("restarting tmux is for Lemon only")
+		}
+		return s.handler.RestartTmux(s.ctx)
 	case "restore-pane":
 		requester, err := s.requester(pid)
 		if err != nil {

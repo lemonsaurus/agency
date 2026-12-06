@@ -92,6 +92,8 @@ func main() {
 		runApprovePromotion(os.Args[2:])
 	case "reparent":
 		runReparent(os.Args[2:])
+	case "restart-tmux":
+		runRestartTmux()
 	case "send":
 		runSend(os.Args[2:])
 	case "capture":
@@ -170,6 +172,7 @@ Usage:
   agency cloud live start <json>    Create a GPT-Live session the box drives: {voice, accent, zone, sdp}; prints the answer JSON
   agency cloud live status|said <text>|discord <json>|discord-done <id> [error]|reminder-done <id> [error]|reminders|push-token <token> <zone>|chat-sync <rev>|chat-send <text>|chat-voice <seconds> <peaks> < audio|chat-react <id> [emoji]|close
   agency reparent <pane> <new-parent>    Move a pane under another parent (Lemon only)
+  agency restart-tmux               Restart the sky box's tmux on the installed binary; every pane comes back (Lemon only)
   agency restore [--dry-run] [--skip %id,label,...] [--forget]  Rebuild the sky session from its saved panes after tmux died
   agency remind [<+20m|YYYY-MM-DDTHH:MM> <text>]  One-off reminder for the phone and connected desktops, in Lemon's zone; no arguments print the time there
   agency sync-cloud                 Mirror the cloud host's panes into the sky harness
@@ -788,8 +791,12 @@ func startDaemon(cfg *config.Config, cloud bool, controllerPane string) *daemon 
 			clearSessions(socketPath(sessionName))
 		}
 	}
-	if err := tc.NameFirstWindow(ctx, "control"); err != nil {
-		log.Printf("Warning: naming control window: %v", err)
+	// The box's new session names its own control window, and once that shell
+	// is gone the first window belongs to an agent.
+	if !cloud {
+		if err := tc.NameFirstWindow(ctx, "control"); err != nil {
+			log.Printf("Warning: naming control window: %v", err)
+		}
 	}
 	if controllerPane != "" {
 		if err := mgr.MigrateLegacyRoles(ctx, controllerPane); err != nil {

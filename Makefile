@@ -28,7 +28,7 @@ install-tmux: pane-guard tmux
 	mkdir -p $(INSTALL_DIR)
 	cp build/tmux/tmux $(INSTALL_DIR)/tmux.new
 	mv $(INSTALL_DIR)/tmux.new $(INSTALL_DIR)/tmux
-	@echo "Installed $$($(INSTALL_DIR)/tmux -V) to $(INSTALL_DIR)/tmux. The running server keeps the old binary until it restarts."
+	@echo "Installed $$($(INSTALL_DIR)/tmux -V) to $(INSTALL_DIR)/tmux. The running server keeps the old binary until agency restart-tmux."
 
 install: pane-guard build
 	mkdir -p $(INSTALL_DIR)

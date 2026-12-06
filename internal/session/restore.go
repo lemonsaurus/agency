@@ -3,6 +3,9 @@ package session
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
+	"syscall"
 
 	"github.com/lemonsaurus/agency/internal/control"
 )
@@ -79,4 +82,30 @@ func (m *Manager) reroot(ctx context.Context, parent *TrackedPane) {
 			m.reroot(ctx, child)
 		}
 	}
+}
+
+// RestartTmux ends the box's tmux server with SIGTERM. Recovery sees it gone,
+// starts the tmux installed now and restores every pane from the manifest.
+func (m *Manager) RestartTmux(ctx context.Context) (string, error) {
+	if !m.WindowPerPane {
+		return "", fmt.Errorf("restart-tmux runs on the sky box")
+	}
+	out, err := m.tmux.Cmd.Run(ctx, "display-message", "-p", "#{pid} #{version}")
+	if err != nil {
+		return "", err
+	}
+	pid, running, _ := strings.Cut(strings.TrimSpace(out), " ")
+	server, err := strconv.Atoi(pid)
+	if err != nil {
+		return "", fmt.Errorf("reading the tmux server pid from %q", out)
+	}
+	installed, err := m.tmux.Cmd.Run(ctx, "-V")
+	if err != nil {
+		return "", fmt.Errorf("reading the installed tmux version: %w", err)
+	}
+	if err := syscall.Kill(server, syscall.SIGTERM); err != nil {
+		return "", err
+	}
+	installed = strings.TrimPrefix(strings.TrimSpace(installed), "tmux ")
+	return fmt.Sprintf("restarting tmux %s on %s; every pane comes back with a new id", running, installed), nil
 }

@@ -121,4 +121,16 @@ func TestServeRestoresTheSessionAfterTmuxDies(t *testing.T) {
 	if json.Unmarshal(data, &m) != nil || len(m.Panes()) < 3 {
 		t.Fatalf("manifest after restore = %s", data)
 	}
+
+	// restart-tmux ends the server on purpose, and the same recovery brings the agents back.
+	server := tmux("display-message", "-p", "#{pid}")
+	if out := agency("restart-tmux"); !strings.Contains(out, "restarting tmux") {
+		t.Fatalf("restart-tmux = %q", out)
+	}
+	wait("both agents restored after restart-tmux", func() bool {
+		got := panes()
+		_, gone := os.Stat(pending)
+		now := tmux("display-message", "-p", "#{pid}")
+		return got["Boss"] != nil && got["Kid"] != nil && gone != nil && now != server && !strings.Contains(now, "no server")
+	})
 }
