@@ -721,10 +721,11 @@ func startDaemon(cfg *config.Config, cloud bool, controllerPane string) *daemon 
 
 	// Create tmux client.
 	tc := tmux.NewClient(sessionName, confPath)
-	tmuxSocket := ""
+	tc.Env = []string{"AGENCY_SOCKET=" + socketPath(sessionName)}
 	if cloud {
-		tmuxSocket = "agency-" + sessionName
+		tmuxSocket := "agency-" + sessionName
 		tc.Cmd = &tmux.ExecCommander{SocketName: tmuxSocket, Log: tmux.DefaultCommandLog()}
+		tc.Env = append(tc.Env, "AGENCY_TMUX_SOCKET="+tmuxSocket)
 	}
 
 	// Set up signal handling with double Ctrl+C.
@@ -822,14 +823,12 @@ func startDaemon(cfg *config.Config, cloud bool, controllerPane string) *daemon 
 		log.Fatalf("Starting socket server: %v", err)
 	}
 
-	// Set AGENCY_SOCKET in the tmux session environment.
+	// Put tc.Env in the tmux session environment, for a session the daemon adopted.
 	setupEnv := func(ctx context.Context) {
-		if err := tc.SetEnv(ctx, "AGENCY_SOCKET", sockPath); err != nil {
-			log.Printf("Warning: setting AGENCY_SOCKET: %v", err)
-		}
-		if tmuxSocket != "" {
-			if err := tc.SetEnv(ctx, "AGENCY_TMUX_SOCKET", tmuxSocket); err != nil {
-				log.Printf("Warning: setting AGENCY_TMUX_SOCKET: %v", err)
+		for _, kv := range tc.Env {
+			key, value, _ := strings.Cut(kv, "=")
+			if err := tc.SetEnv(ctx, key, value); err != nil {
+				log.Printf("Warning: setting %s: %v", key, err)
 			}
 		}
 	}
@@ -1515,6 +1514,17 @@ func agencyRole() string {
 	return "manager"
 }
 
+// onCloudServer is whether the tmux server this CLI talks to is the headless
+// one: named by AGENCY_TMUX_SOCKET, or by $TMUX in a pane started without it.
+func onCloudServer(sessionName string) bool {
+	socket := os.Getenv("AGENCY_TMUX_SOCKET")
+	if socket == "" {
+		path, _, _ := strings.Cut(os.Getenv("TMUX"), ",")
+		socket = filepath.Base(path)
+	}
+	return socket == "agency-"+sessionName
+}
+
 func runList(args []string) {
 	cfg := loadConfig()
 	tc := tmux.NewClient(cfg.Session.Name, "")
@@ -1527,7 +1537,7 @@ func runList(args []string) {
 	// On the headless server a pane's window is its group, as the sky harness
 	// shows it, and viewer sessions repeat every pane. The window index stays
 	// unlisted; earth's sync attaches viewers by window id.
-	headless := os.Getenv("AGENCY_TMUX_SOCKET") != ""
+	headless := onCloudServer(cfg.Session.Name)
 	if headless {
 		own := panes[:0]
 		for _, pane := range panes {

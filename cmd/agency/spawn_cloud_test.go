@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -137,6 +138,47 @@ func TestCloudSpawnDeliversALargePromptAndEveryOption(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("pane %q not listed: %v", out, b.panes())
+	}
+}
+
+// The first pane of the box's session starts with the daemon's environment,
+// and `agency list` from a pane without it still lists every pane once, in
+// its group, while view sessions repeat every window.
+func TestCloudListFromAPaneWithoutTheDaemonEnvironment(t *testing.T) {
+	b := startCloudBox(t)
+	session := strings.TrimPrefix(b.sock, "agency-")
+	b.tmux("new-session", "-d", "-t", session, "-s", "view-1")
+	b.tmux("new-session", "-d", "-t", session, "-s", "view-2")
+
+	first := strings.Fields(b.tmux("list-panes", "-t", session+":^", "-F", "#{pane_id} #{pane_pid}"))
+	environ, err := os.ReadFile("/proc/" + first[1] + "/environ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(environ), "\x00AGENCY_TMUX_SOCKET="+b.sock+"\x00") {
+		t.Errorf("first pane %s lacks AGENCY_TMUX_SOCKET", first[0])
+	}
+
+	cmd := b.agency("list", "--json")
+	cmd.Env = append(cmd.Env, "TMUX="+b.tmux("display-message", "-p", "#{socket_path},#{pid},0"), "TMUX_PANE="+first[0])
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("list: %v: %s", err, out)
+	}
+	var listed []struct {
+		ID         string `json:"id"`
+		WindowName string `json:"windowName"`
+	}
+	if err := json.Unmarshal(out, &listed); err != nil {
+		t.Fatalf("list: %v: %s", err, out)
+	}
+	var got []string
+	for _, pane := range listed {
+		got = append(got, pane.ID+" "+pane.WindowName)
+	}
+	want := strings.Split(b.tmux("list-panes", "-s", "-t", session, "-F", "#{pane_id} #{?@agency_group,#{@agency_group},main}"), "\n")
+	if strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("listed %v, want %v", got, want)
 	}
 }
 

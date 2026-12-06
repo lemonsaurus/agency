@@ -119,6 +119,7 @@ type Client struct {
 	Cmd         Commander
 	ConfigPath  string // path to agency's tmux.conf
 	SessionName string
+	Env         []string // KEY=VALUE pairs a new session and its first pane start with
 }
 
 func NewClient(sessionName, configPath string) *Client {
@@ -146,6 +147,9 @@ func (c *Client) SessionExists(ctx context.Context) bool {
 // config-less new-session can start it first.
 func (c *Client) NewSession(ctx context.Context) error {
 	args := c.tmuxArgs("new-session", "-d", "-s", c.SessionName, "-n", "control", "-x", "200", "-y", "50")
+	for _, kv := range c.Env {
+		args = append(args, "-e", kv)
+	}
 	if _, err := c.Cmd.Run(ctx, args...); err != nil {
 		return err
 	}
