@@ -69,12 +69,12 @@ func TestCarlaChatRunsCallToolsAndTextsTheUpdates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go m.carlaChat.Run(ctx)
-	if _, err := m.Handle(ctx, `{"op":"chat-send","agent":"carla","text":"how is quill doing?"}`); err != nil {
+	if _, err := m.Handle(ctx, `{"op":"chat-send","text":"how is quill doing?"}`); err != nil {
 		t.Fatal(err)
 	}
 	var texts []string
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		reply, _ := m.Handle(ctx, `{"op":"chat-sync","agent":"carla","rev":0}`)
+		reply, _ := m.Handle(ctx, `{"op":"chat-sync","rev":0}`)
 		var sync ChatSync
 		json.Unmarshal([]byte(reply), &sync)
 		texts = nil
@@ -110,16 +110,12 @@ func TestCarlaChatRunsCallToolsAndTextsTheUpdates(t *testing.T) {
 	if brief := m.recall.Brief(time.Now()); !strings.Contains(brief, "Lemon said: how is quill doing?") {
 		t.Fatalf("the call does not recall the chat: %s", brief)
 	}
-	rosa, _ := m.Handle(ctx, `{"op":"chat-sync","rev":0}`)
-	if strings.Contains(rosa, "quill") {
-		t.Fatalf("Carla's chat leaked into Rosa's: %s", rosa)
-	}
 }
 
 func TestCarlaChatOnlyRunsItsTools(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(&fakeBox{transcripts: map[string][]json.RawMessage{}}, "key", func() (string, error) { return "persona", nil }, dir, filepath.Join(dir, "memory.jsonl"))
-	for _, name := range []string{"conversation", "discord_recent", "discord_reply", "teach"} {
+	for _, name := range []string{"conversation", "discord_recent", "discord_reply"} {
 		if _, err := m.text(context.Background(), name, `{"state":"off","id":1,"text":"yes"}`); err == nil {
 			t.Errorf("%s ran from the chat", name)
 		}
@@ -130,10 +126,7 @@ func TestCarlaChatOnlyRunsItsTools(t *testing.T) {
 	if _, err := m.text(context.Background(), "remind", `{"at":"+20m","text":"stretch"}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Handle(context.Background(), `{"op":"chat-send","agent":"bob","text":"hi"}`); err == nil {
-		t.Fatal("unknown agent accepted")
-	}
-	if _, err := m.Handle(context.Background(), `{"op":"chat-react","agent":"carla","id":1,"emoji":"👍"}`); err == nil {
+	if _, err := m.Handle(context.Background(), `{"op":"chat-react","id":1,"emoji":"👍"}`); err == nil {
 		t.Fatal("reacted to a message that does not exist")
 	}
 }

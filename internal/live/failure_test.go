@@ -203,8 +203,7 @@ func TestFailedDelegationIsSaidPreciselyAndRecalled(t *testing.T) {
 }
 
 // While a delegation runs, the voice model hears once and quietly that it is running, before the
-// result, and nothing more: repeated notes became spoken "still going" filler. Rosa's planner
-// delegations get no note.
+// result, and nothing more: repeated notes became spoken "still going" filler.
 func TestRunningDelegationGetsOneQuietNote(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,50 +212,40 @@ func TestRunningDelegationGetsOneQuietNote(t *testing.T) {
 	}))
 	defer server.Close()
 	backend := &Backend{Client: server.Client(), URL: server.URL, Auth: testAuth, Model: "m"}
-	for _, agent := range []string{"carla", "rosa"} {
-		conn := &fakeConn{events: make(chan []byte, 8)}
-		session := NewSession("ls_1", conn, OpenMemory(""), &Recall{}, backend, func() string { return "" })
-		session.Agent = agent
-		go session.Run()
-		conn.events <- []byte(`{"type":"session.input_transcript.delta","delta":"leave it ready in the pane"}`)
-		conn.events <- []byte(`{"type":"session.delegation.created","delegation":{"id":"item_1","target":"client"}}`)
-		time.Sleep(1500 * time.Millisecond) // a long wait for the backend
-		release <- struct{}{}
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			conn.mu.Lock()
-			n := len(conn.wrote)
-			conn.mu.Unlock()
-			if n > 0 {
-				break
-			}
-		}
-		conn.events <- []byte(`{"type":"session.closed","reason":"close_requested"}`)
-		<-session.Closed
+	conn := &fakeConn{events: make(chan []byte, 8)}
+	session := NewSession("ls_1", conn, OpenMemory(""), &Recall{}, backend, func() string { return "" })
+	go session.Run()
+	conn.events <- []byte(`{"type":"session.input_transcript.delta","delta":"leave it ready in the pane"}`)
+	conn.events <- []byte(`{"type":"session.delegation.created","delegation":{"id":"item_1","target":"client"}}`)
+	time.Sleep(1500 * time.Millisecond) // a long wait for the backend
+	release <- struct{}{}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		conn.mu.Lock()
-		running, wrote := conn.running, conn.wrote
+		n := len(conn.wrote)
 		conn.mu.Unlock()
-		if len(wrote) != 1 || wrote[0]["content"] != "Ticket 6 is queued in Journalia." {
-			t.Fatalf("%s wrote=%v", agent, wrote)
+		if n > 0 {
+			break
 		}
-		if agent == "rosa" {
-			if len(running) != 0 {
-				t.Fatalf("rosa got running notes: %v", running)
-			}
-			continue
-		}
-		if len(running) != 1 || running[0]["delegation_id"] != nil {
-			t.Fatalf("running=%v", running)
-		}
-		var note, result int
-		fmt.Sscanf(running[0]["event_id"].(string), "box_%d", &note)
-		fmt.Sscanf(wrote[0]["event_id"].(string), "box_%d", &result)
-		if note > result {
-			t.Fatalf("the running note followed the result: note %d, result %d", note, result)
-		}
+	}
+	conn.events <- []byte(`{"type":"session.closed","reason":"close_requested"}`)
+	<-session.Closed
+	conn.mu.Lock()
+	running, wrote := conn.running, conn.wrote
+	conn.mu.Unlock()
+	if len(wrote) != 1 || wrote[0]["content"] != "Ticket 6 is queued in Journalia." {
+		t.Fatalf("wrote=%v", wrote)
+	}
+	if len(running) != 1 || running[0]["delegation_id"] != nil {
+		t.Fatalf("running=%v", running)
+	}
+	var note, result int
+	fmt.Sscanf(running[0]["event_id"].(string), "box_%d", &note)
+	fmt.Sscanf(wrote[0]["event_id"].(string), "box_%d", &result)
+	if note > result {
+		t.Fatalf("the running note followed the result: note %d, result %d", note, result)
 	}
 }
 
-// The endpoint's failure events carry their reason in several places; an empty one is logged raw.
 func TestBackendFailureNamesWhatTheEndpointSaid(t *testing.T) {
 	instantRetries(t)
 	for event, want := range map[string]string{

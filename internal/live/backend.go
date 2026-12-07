@@ -96,12 +96,6 @@ func (b *Backend) AnswerWithin(ctx context.Context, input []map[string]any, roun
 	return reply, nil
 }
 
-// Complete runs the tool loop for up to rounds requests and returns the final text in format, and
-// every tool call it made, also when it fails.
-func (b *Backend) Complete(ctx context.Context, input []map[string]any, format json.RawMessage, rounds int) (string, []Fetched, error) {
-	return b.complete(ctx, input, format, rounds, func(text string) bool { return strings.TrimSpace(text) != "" })
-}
-
 // complete resends once a round that called no tool and gave no answer, without that round's output,
 // so no tool runs twice.
 func (b *Backend) complete(ctx context.Context, input []map[string]any, format json.RawMessage, rounds int, answered func(string) bool) (string, []Fetched, error) {

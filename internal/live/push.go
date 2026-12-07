@@ -25,7 +25,7 @@ import (
 var ErrTokenGone = errors.New("push token is no longer registered")
 
 // Pusher wakes the phone through Firebase Cloud Messaging. The message only names what to sync: the
-// phone fetches reminders and Rosa's texts from the box over SSH.
+// phone fetches reminders and Carla's texts from the box over SSH.
 type Pusher struct {
 	API    string // https://fcm.googleapis.com
 	client *http.Client
@@ -67,7 +67,7 @@ func NewPusher(keyPath string) (*Pusher, error) {
 		email: account.ClientEmail, tokens: account.TokenURI, app: account.ProjectID}, nil
 }
 
-// Send delivers a high-priority data message that makes the phone sync what, reminders or rosa.
+// Send delivers a high-priority data message that makes the phone sync what, reminders or carla.
 func (p *Pusher) Send(token, what string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

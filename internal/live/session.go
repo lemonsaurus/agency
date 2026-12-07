@@ -21,7 +21,6 @@ type Conn interface {
 // to the backend, and updates back into the call. The dispatcher outlives it in the Manager.
 type Session struct {
 	ID      string
-	Agent   string // carla or rosa
 	conn    Conn
 	memory  *Memory
 	recall  *Recall
@@ -30,10 +29,6 @@ type Session struct {
 	started time.Time
 	last    time.Time      // when Lemon last spoke before this call
 	Zone    *time.Location // Lemon's, from the phone
-	// preamble opens every backend request: clock, state and recent results.
-	preamble func(now time.Time) []map[string]any
-	// watch sees transcript fragments and delegations with their session-timeline times.
-	watch func(kind, text string, startMS, endMS int64)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -48,8 +43,7 @@ type Session struct {
 
 func NewSession(id string, conn Conn, memory *Memory, recall *Recall, backend *Backend, state func() string) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Session{ID: id, Agent: "carla", conn: conn, memory: memory, recall: recall, backend: backend, state: state, started: time.Now(), last: memory.Last(), Zone: time.Local, ctx: ctx, cancel: cancel, Closed: make(chan struct{})}
-	s.preamble = s.carla
+	s := &Session{ID: id, conn: conn, memory: memory, recall: recall, backend: backend, state: state, started: time.Now(), last: memory.Last(), Zone: time.Local, ctx: ctx, cancel: cancel, Closed: make(chan struct{})}
 	return s
 }
 
@@ -77,9 +71,6 @@ func (s *Session) Run() {
 		var event struct {
 			Type       string `json:"type"`
 			Delta      string `json:"delta"`
-			StartMS    int64  `json:"start_ms"`
-			EndMS      int64  `json:"end_ms"`
-			OffsetMS   int64  `json:"offset_ms"`
 			Reason     string `json:"reason"`
 			Delegation struct {
 				ID     string `json:"id"`
@@ -92,14 +83,6 @@ func (s *Session) Run() {
 		}
 		if json.Unmarshal(data, &event) != nil {
 			continue
-		}
-		if s.watch != nil {
-			switch event.Type {
-			case "session.input_transcript.delta", "session.output_transcript.delta":
-				s.watch(event.Type, event.Delta, event.StartMS, event.EndMS)
-			case "session.delegation.created":
-				s.watch(event.Type, "", event.OffsetMS, event.OffsetMS)
-			}
 		}
 		switch event.Type {
 		case "session.input_transcript.delta":
@@ -118,9 +101,6 @@ func (s *Session) Run() {
 			}
 		case "error":
 			log.Printf("live: %s %s", event.Error.Code, event.Error.Message)
-			if s.watch != nil {
-				s.watch("error", event.Error.Code+": "+event.Error.Message, 0, 0)
-			}
 		case "session.closed":
 			log.Printf("live: session %s closed (%s)", s.ID, event.Reason)
 			s.end("OpenAI closed it: " + event.Reason)
@@ -153,12 +133,10 @@ func (s *Session) delegate(id string) {
 		input = append(input, seedMessage(message.Role, text))
 	}
 	input = append(input, seedMessage("developer", "Handle the latest thing Lemon asked for in the transcript above. Reply with what to say to him now."))
-	if s.Agent == "carla" {
-		s.append("session.thinking.append", "", runningNote)
-	}
+	s.append("session.thinking.append", "", runningNote)
 	reply, err := s.backend.Answer(s.ctx, input)
 	if err != nil {
-		log.Printf("live: %s delegation failed after %s: %v", s.Agent, span(time.Since(now)), err)
+		log.Printf("live: delegation failed after %s: %v", span(time.Since(now)), err)
 		said := Failure(err, reply.Fetched)
 		s.recall.Add(Exchange{At: now, Asked: asked, Fetched: reply.Fetched, Error: said})
 		s.append("session.commentary.append", id, said)
@@ -168,14 +146,11 @@ func (s *Session) delegate(id string) {
 	for _, call := range reply.Fetched {
 		tools = append(tools, call.Tool)
 		if strings.HasPrefix(call.Result, `{"error":`) {
-			log.Printf("live: %s tool %s failed: %s", s.Agent, call.Tool, truncate(call.Result, 400))
+			log.Printf("live: tool %s failed: %s", call.Tool, truncate(call.Result, 400))
 		}
 	}
-	log.Printf("live: %s delegation answered after %s, tools [%s]: %s", s.Agent, span(time.Since(now)), strings.Join(tools, " "), truncate(reply.Say, 300))
+	log.Printf("live: delegation answered after %s, tools [%s]: %s", span(time.Since(now)), strings.Join(tools, " "), truncate(reply.Say, 300))
 	s.recall.Add(Exchange{At: now, Asked: asked, Fetched: reply.Fetched, Said: reply.Say, Details: reply.Details})
-	if s.watch != nil {
-		s.watch("session.delegation.answered", reply.Say, 0, 0)
-	}
 	if strings.TrimSpace(reply.Details) != "" {
 		s.append("session.thinking.append", "", "Facts behind your next answer, as of "+now.Format("15:04")+", for follow-ups; not to read out: "+reply.Details)
 	}
@@ -253,9 +228,9 @@ func capitalize(text string) string {
 	return strings.ToUpper(text[:1]) + text[1:]
 }
 
-// carla opens Carla's backend requests: the clock, how long Lemon was away, the dispatcher, and
+// preamble opens Carla's backend requests: the clock, how long Lemon was away, the dispatcher, and
 // what recent delegations already fetched.
-func (s *Session) carla(now time.Time) []map[string]any {
+func (s *Session) preamble(now time.Time) []map[string]any {
 	note := "It is " + clock(now) + ". This call started " + ago(now.Sub(s.started)) + ". " + away(s.started, s.last)
 	if !fresh(s.started, s.last) && !s.recall.Checked(s.started) {
 		note += " Check the live state with your tools before reporting progress or what a session is doing."
@@ -331,7 +306,7 @@ func (s *Session) end(reason string) {
 		quiet = "last speech " + ago(time.Since(s.heard))
 	}
 	s.reason = reason + "; " + quiet
-	log.Printf("live: %s session %s ended after %s: %s", s.Agent, s.ID, span(time.Since(s.started)), s.reason)
+	log.Printf("live: session %s ended after %s: %s", s.ID, span(time.Since(s.started)), s.reason)
 }
 
 // Ended is how the session ended, once it has.

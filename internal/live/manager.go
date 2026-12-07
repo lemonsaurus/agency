@@ -27,8 +27,6 @@ type Manager struct {
 	dispatcher *Dispatcher
 	discord    *Discord
 	reminders  *Reminders
-	rosa       *Rosa
-	chat       *Chat
 	carlaChat  *CarlaChat
 	client     *http.Client
 	API        string
@@ -40,8 +38,6 @@ type Manager struct {
 	pending []Update
 	said    []string
 	phone   string
-	// switches is whether the phone on Carla's current call can hand it to Rosa.
-	switches bool
 }
 
 func NewManager(box Box, key string, persona func() (string, error), promptDir, memoryPath string) *Manager {
@@ -54,48 +50,12 @@ func NewManager(box Box, key string, persona func() (string, error), promptDir, 
 	m.reminders = OpenReminders(remindersPath, m.Emit)
 	m.dispatcher = NewDispatcher(box, m.discord, m.Emit)
 	m.dispatcher.Diary = filepath.Join(filepath.Dir(memoryPath), "activity.jsonl")
-	m.rosa = NewRosa(filepath.Join(promptDir, "rosa"), filepath.Join(filepath.Dir(memoryPath), "rosa"))
-	m.rosa.Backend = func() *Backend {
-		_, backend, _, err := m.rosa.Instructions()
-		if err != nil {
-			return nil
-		}
-		return m.backend(backend, RosaSchema, m.rosa.Call)
-	}
-	m.rosa.Restore()
-	m.chat = OpenChat(m.rosa)
-	m.rosa.Chat = m.chat
-	m.chat.Zone, m.chat.Wake = m.reminders.Zone, func() { m.reminders.Wake("rosa") }
-	m.chat.Calling = func() bool {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		return m.session != nil && m.session.Agent == "rosa"
-	}
-	m.chat.Backend = func() *Backend {
-		instructions, err := m.rosa.ChatInstructions()
-		if err != nil {
-			log.Printf("rosa chat: %v", err)
-			return nil
-		}
-		return m.backend(instructions, ChatSchema, m.rosa.Call)
-	}
-	m.chat.Record = func(ctx context.Context, script string) (VoiceNote, error) {
-		identity, err := m.rosa.read("identity.md")
-		if err != nil {
-			return VoiceNote{}, err
-		}
-		voice, err := m.rosa.read("voice")
-		if err != nil {
-			return VoiceNote{}, err
-		}
-		return RecordNote(ctx, m.API, m.key, voice, identity, script)
-	}
-	m.chat.Hear = func(ctx context.Context, path string) (string, error) {
-		return Transcribe(ctx, m.client, m.API, m.key, path)
-	}
 	m.carlaChat = OpenCarlaChat(filepath.Join(filepath.Dir(memoryPath), "carla"))
 	m.carlaChat.State, m.carlaChat.Recall, m.carlaChat.Zone = m.state, m.recall, m.reminders.Zone
-	m.carlaChat.Hear, m.carlaChat.Wake = m.chat.Hear, func() { m.reminders.Wake("carla") }
+	m.carlaChat.Hear = func(ctx context.Context, path string) (string, error) {
+		return Transcribe(ctx, m.client, m.API, m.key, path)
+	}
+	m.carlaChat.Wake = func() { m.reminders.Wake("carla") }
 	m.carlaChat.Backend = func() (*Backend, error) {
 		instructions, err := m.chatInstructions()
 		if err != nil {
@@ -112,25 +72,16 @@ func NewManager(box Box, key string, persona func() (string, error), promptDir, 
 	return m
 }
 
-// StartChat runs Rosa's and Carla's texting until ctx ends; Rosa's photos need the ChatGPT login in
-// Codex.
+// StartChat runs Carla's texting until ctx ends.
 func (m *Manager) StartChat(ctx context.Context) {
-	camera := &Photographer{Client: &http.Client{}, URL: ImagesURL, Auth: m.Codex.Get}
-	m.chat.Take = camera.Take
-	go m.chat.Run(ctx)
 	go m.carlaChat.Run(ctx)
 }
 
 type startRequest struct {
-	Agent  string `json:"agent"`
 	Voice  string `json:"voice"`
 	Accent string `json:"accent"`
 	Zone   string `json:"zone"`
 	SDP    string `json:"sdp"`
-	// Rolls is a phone that can hand a long Rosa call to a fresh session.
-	Rolls bool `json:"rolls"`
-	// Switches is a phone that can hand Carla's call over to Rosa.
-	Switches bool `json:"switches"`
 }
 
 // Start creates the Live session for the phone's SDP offer, attaches the sideband, and returns
@@ -144,26 +95,15 @@ func (m *Manager) Start(ctx context.Context, request startRequest) (string, erro
 	}
 	m.reminders.SetZone(request.Zone)
 	zone := m.reminders.Zone()
-	var live, backend, voice string
-	var seed []map[string]any
-	var err error
-	switch request.Agent {
-	case "", "carla":
-		live, backend, err = m.instructions(request.Accent)
-		voice, seed = request.Voice, m.memory.Seed(time.Now().In(zone))
-	case "rosa":
-		live, backend, voice, err = m.rosa.Instructions()
-		seed = m.rosa.Seed(time.Now().In(zone))
-	default:
-		err = fmt.Errorf("unknown agent %q", request.Agent)
-	}
+	live, backend, err := m.instructions(request.Accent)
 	if err != nil {
 		return "", err
 	}
+	seed := m.memory.Seed(time.Now().In(zone))
 	config := map[string]any{
 		"model":        "gpt-live-1",
 		"instructions": live,
-		"audio":        map[string]any{"output": map[string]any{"voice": voice}},
+		"audio":        map[string]any{"output": map[string]any{"voice": request.Voice}},
 		"delegation":   map[string]any{"type": "client"},
 	}
 	if len(seed) > 0 {
@@ -186,24 +126,11 @@ func (m *Manager) Start(ctx context.Context, request startRequest) (string, erro
 	if err != nil {
 		return "", err
 	}
-	if request.Agent == "rosa" {
-		var roll func()
-		if request.Rolls {
-			roll = func() {
-				m.mu.Lock()
-				m.phone = "roll"
-				m.mu.Unlock()
-			}
-		}
-		m.adopt(m.rosa.Session(answer.Session.ID, conn, m.backend(backend, RosaSchema, m.rosa.Call), zone, m.turnOff, roll))
-		return string(reply), nil
-	}
 	carla := m.backend(backend, Schema, m.call)
 	carla.Mutates = Mutates
 	session := NewSession(answer.Session.ID, conn, m.memory, m.recall, carla, m.state)
 	session.Zone = zone
 	m.mu.Lock()
-	m.switches = request.Switches
 	pending := m.pending
 	m.pending = nil
 	m.mu.Unlock()
@@ -294,9 +221,6 @@ func (m *Manager) Emit(update Update) {
 	m.recall.Note(update.Content, time.Now())
 	m.mu.Lock()
 	session := m.session
-	if session != nil && session.Agent != "carla" {
-		session = nil
-	}
 	if session == nil && update.Spoken {
 		update.Content = "(From " + time.Now().In(m.reminders.Zone()).Format("15:04") + ", while the call was off) " + update.Content
 		m.pending = append(m.pending, update)
@@ -342,19 +266,10 @@ func (m *Manager) call(ctx context.Context, name, arguments string) (any, error)
 	if name == "remind" {
 		return m.reminders.Add(args.At, args.Text, time.Now().In(m.reminders.Zone()))
 	}
-	switch args.State {
-	case "off":
-		return m.turnOff(), nil
-	case "rosa":
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if !m.switches {
-			return nil, fmt.Errorf("this phone's app cannot switch calls yet; Lemon opens the Rosa tab himself")
-		}
-		m.phone = "rosa"
-		return "The phone hands Lemon over to Rosa after your next sentence. Say a short goodbye.", nil
+	if args.State != "off" {
+		return nil, fmt.Errorf("state must be off")
 	}
-	return nil, fmt.Errorf("state must be off or rosa")
+	return m.turnOff(), nil
 }
 
 // text runs Carla's chat tools: reminders on the box, the rest through the dispatcher, whose updates
@@ -373,17 +288,6 @@ func (m *Manager) text(ctx context.Context, name, arguments string) (any, error)
 	return m.reminders.Add(args.At, args.Text, time.Now().In(m.reminders.Zone()))
 }
 
-// thread is the chat with agent; Rosa's when none is named, as phones before Carla's chat send.
-func (m *Manager) thread(agent string) (*Thread, error) {
-	switch agent {
-	case "", "rosa":
-		return m.chat.Thread, nil
-	case "carla":
-		return m.carlaChat.Thread, nil
-	}
-	return nil, fmt.Errorf("unknown agent %q", agent)
-}
-
 // turnOff asks the phone to end the call once the goodbye is said.
 func (m *Manager) turnOff() string {
 	m.mu.Lock()
@@ -393,12 +297,11 @@ func (m *Manager) turnOff() string {
 }
 
 // Status is what the phone polls: what to show on the orb, Discord replies it must send, reminders
-// it must schedule, and whether the backend asked to turn the conversation off, roll it or hand it to
-// Rosa. The phone request is handed over once.
+// it must schedule, and whether the backend asked to turn the conversation off. The phone request is
+// handed over once.
 type Status struct {
 	Session   string         `json:"session,omitempty"`
 	Phone     string         `json:"phone,omitempty"`
-	Rolling   bool           `json:"rolling,omitempty"`
 	Narrating []string       `json:"narrating"`
 	Tickets   []Ticket       `json:"tickets"`
 	Pending   int            `json:"pending"`
@@ -416,7 +319,7 @@ func (m *Manager) Status() Status {
 	phone := m.phone
 	m.phone = ""
 	m.mu.Unlock()
-	status := Status{Session: id, Phone: phone, Rolling: m.rosa.Rolling(), Narrating: m.dispatcher.Narrating(), Tickets: m.dispatcher.Tickets(), Pending: pending, Replies: m.discord.Pending(), Reminders: m.reminders.Pending(time.Now())}
+	status := Status{Session: id, Phone: phone, Narrating: m.dispatcher.Narrating(), Tickets: m.dispatcher.Tickets(), Pending: pending, Replies: m.discord.Pending(), Reminders: m.reminders.Pending(time.Now())}
 	if status.Narrating == nil {
 		status.Narrating = []string{}
 	}
@@ -430,15 +333,12 @@ func (m *Manager) Status() Status {
 func (m *Manager) Handle(ctx context.Context, payload string) (string, error) {
 	var request struct {
 		Op       string           `json:"op"`
-		Agent    string           `json:"agent"`
 		Voice    string           `json:"voice"`
 		Accent   string           `json:"accent"`
 		Zone     string           `json:"zone"`
 		Token    string           `json:"token"`
 		When     string           `json:"when"`
 		SDP      string           `json:"sdp"`
-		Rolls    bool             `json:"rolls"`
-		Switches bool             `json:"switches"`
 		Text     string           `json:"text"`
 		Messages []DiscordMessage `json:"messages"`
 		ID       int              `json:"id"`
@@ -454,7 +354,7 @@ func (m *Manager) Handle(ctx context.Context, payload string) (string, error) {
 	}
 	switch request.Op {
 	case "start":
-		return m.Start(ctx, startRequest{Agent: request.Agent, Voice: request.Voice, Accent: request.Accent, Zone: request.Zone, SDP: request.SDP, Rolls: request.Rolls, Switches: request.Switches})
+		return m.Start(ctx, startRequest{Voice: request.Voice, Accent: request.Accent, Zone: request.Zone, SDP: request.SDP})
 	case "status":
 		data, _ := json.Marshal(m.Status())
 		return string(data), nil
@@ -503,11 +403,9 @@ func (m *Manager) Handle(ctx context.Context, payload string) (string, error) {
 		}
 		return result["result"].(string), nil
 	case "chat-sync", "chat-send", "chat-voice", "chat-react":
-		thread, err := m.thread(request.Agent)
-		if err != nil {
-			return "", err
-		}
+		thread := m.carlaChat.Thread
 		var reply any
+		var err error
 		switch request.Op {
 		case "chat-sync":
 			reply = thread.Sync(request.Rev)

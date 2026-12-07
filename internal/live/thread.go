@@ -12,6 +12,51 @@ import (
 	"time"
 )
 
+const (
+	chatKeep    = 3000 // messages kept on disk
+	chatSync    = 200  // most messages one sync returns
+	chatOnline  = 45 * time.Second
+	chatPolling = 8 * time.Second // a phone that synced this recently has the chat open
+	chatSettle  = 3500 * time.Millisecond
+)
+
+// paced is how long her human pauses really take; tests make them instant.
+var paced = func(d time.Duration) time.Duration { return d }
+
+// ChatMessage is one WhatsApp-style message between Lemon and an agent. Kind is text or voice; Text
+// is the message or the voice note's words. Read is when the agent read one of his. Rev is the
+// change counter value of its last change.
+type ChatMessage struct {
+	ID        int               `json:"id"`
+	From      string            `json:"from"`
+	Kind      string            `json:"kind"`
+	Text      string            `json:"text"`
+	Media     string            `json:"media,omitempty"`
+	Seconds   float64           `json:"seconds,omitempty"`
+	Peaks     []float64         `json:"peaks,omitempty"`
+	At        int64             `json:"at"`
+	Read      int64             `json:"read,omitempty"`
+	Reactions map[string]string `json:"reactions,omitempty"`
+	Rev       int64             `json:"rev"`
+}
+
+type chatState struct {
+	Rev     int64 `json:"rev"`
+	Next    int   `json:"next"`
+	Seen    int64 `json:"seen"`    // when she was last online
+	Handled int   `json:"handled"` // the last message of his she has answered
+}
+
+// ChatSync is what the phone polls: changes after its revision, what she is doing and when she was
+// last online.
+type ChatSync struct {
+	Rev      int64         `json:"rev"`
+	Doing    string        `json:"doing"`
+	Online   bool          `json:"online"`
+	Seen     int64         `json:"seen"`
+	Messages []ChatMessage `json:"messages"`
+}
+
 // Thread is a WhatsApp-style chat between Lemon and one agent: chat.jsonl, chat-state.json and media
 // in chat/, all in the agent's folder. The phone syncs it by change counter.
 type Thread struct {
@@ -108,7 +153,7 @@ func (t *Thread) Send(text string) (ChatMessage, error) {
 	return message, nil
 }
 
-// Dir is where voice notes and photos live; his voice notes are written there before SendVoice.
+// Dir is where voice notes live; his are written there before SendVoice.
 func (t *Thread) Dir() string { return t.dir }
 
 // SendVoice files a voice note from Lemon, transcribed so the agent can read what he said, and wakes it.
@@ -238,17 +283,6 @@ func (t *Thread) sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-func (t *Thread) fromLemon(id int) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, message := range t.messages {
-		if message.ID == id {
-			return message.From == "lemon"
-		}
-	}
-	return false
-}
-
 // history is the last n messages.
 func (t *Thread) history(n int) []ChatMessage {
 	t.mu.Lock()
@@ -276,4 +310,11 @@ func (t *Thread) store(kind, ext string, data []byte) (string, error) {
 	os.MkdirAll(t.dir, 0o700)
 	path := filepath.Join(t.dir, fmt.Sprintf("%s-%d%s", kind, time.Now().UnixMilli(), ext))
 	return path, os.WriteFile(path, data, 0o600)
+}
+
+func tail[T any](items []T, keep int) []T {
+	if len(items) > keep {
+		return items[len(items)-keep:]
+	}
+	return items
 }
