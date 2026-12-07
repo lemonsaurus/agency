@@ -36,6 +36,18 @@ func TestSwapHomeFollowsGitSymlinks(t *testing.T) {
 	}
 }
 
+func TestSwapHomeFollowsSymlinkedHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(home+"/git/org/repo", 0o755)
+	link := t.TempDir() + "/home"
+	os.Symlink(home, link)
+	got, err := swapHome(link+"/git/org/repo", "/home/box")
+	if err != nil || got != "/home/box/git/org/repo" {
+		t.Errorf("swapHome = %q, %v", got, err)
+	}
+}
+
 func TestRewriteSessionCwd(t *testing.T) {
 	src := t.TempDir() + "/s.jsonl"
 	os.WriteFile(src, []byte(`{"type":"session","version":3,"cwd":"/var/home/lemon/x"}`+"\n"+`{"type":"message"}`+"\n"), 0o600)

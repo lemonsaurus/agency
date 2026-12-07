@@ -327,6 +327,9 @@ func swapHome(path, remoteHome string) (string, error) {
 			return remoteHome, nil
 		}
 	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+		return swapHome(resolved, remoteHome)
+	}
 	if link, ok := homeLink(path, home); ok {
 		return swapHome(link, remoteHome)
 	}
