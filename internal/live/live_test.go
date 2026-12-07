@@ -637,6 +637,12 @@ func TestConversationTool(t *testing.T) {
 	if _, err := m.call(context.Background(), "conversation", `{"state":"doze"}`); err == nil {
 		t.Fatal("doze accepted")
 	}
+	if _, err := m.call(context.Background(), "conversation", `{"state":"rosa"}`); err == nil || m.Status().Phone != "" {
+		t.Fatal("the call was handed to Rosa")
+	}
+	if strings.Contains(string(Schema), "rosa") {
+		t.Fatal("Carla's tools still offer Rosa")
+	}
 	result, err := m.call(context.Background(), "conversation", `{"state":"off"}`)
 	if err != nil || !strings.Contains(fmt.Sprint(result), "off") {
 		t.Fatalf("result=%v err=%v", result, err)
